@@ -1,4 +1,4 @@
-# Snow 4.7 · Wicked Engine
+# Snow 4.8 · Wicked Engine
 
 Explore a snowy alpine clearing in real time. Walk through three types of snow, throw a ball, brush past a spruce or watch the weather fill the tracks. Press **F4** to compare Wicked Engine's native mesh deformation with the sample's granular simulation under the same lighting.
 
@@ -13,7 +13,7 @@ git clone --depth 1 --branch ai-slop https://github.com/PAMinerva/WickedEngine-S
 cd WickedEngine-Study
 ```
 
-Run the commands below from the repository root. The first launch compiles shaders and can take a while. The repository includes DXC and all [assets](assets/README.md), so the demo runs offline.
+Run the commands below from the repository root. On first launch, Wicked compiles shaders and creates the graphics pipelines. The demo keeps the window responsive and waits for those jobs to finish before starting a walk or recording the first frame. The repository includes DXC and all [assets](assets/README.md), so the demo runs offline.
 
 Press **F1** for controls, **T** for the tour or **O** for a guided walk.
 
@@ -56,7 +56,7 @@ To launch an existing build, run `./build/snow/Snow`. Keep the source tree in pl
 | Snow type | What to look for |
 | --- | --- |
 | Fresh snow (default) | Distinct prints, snow giving way around the heel and a puff of powder as the boot lifts. |
-| Deep snow | Knee-deep steps, slower progress, a continuous trench, powder moving sideways and partly buried clumps. |
+| Deep snow | Knee-deep steps and a continuous trench. Patches rise together along the rim. Weaker edges break off and fold into the track. |
 | Packed snow | Shallow prints with a visible tread pattern, little spray and a ball that rolls farther. |
 
 **Follow the trail into the shade.** Select **Deep snow** with **M** and press **Shift + O**. The trail curves under the spruces. Press **H** to see the edges from below and **V** to watch the powder move in slow motion. Use **W A S D** to take over. When you walk freely, **M** changes how the snow responds to new contacts and preserves existing tracks. **Tab** switches between the hiker and the clearing.
@@ -113,7 +113,7 @@ The interactive snowfield measures **18 × 18 m**. Granular mode refines contact
 
 The compute passes in [field.hlsl](shaders/field.hlsl) build the track in stages.
 
-1. **Compression.** In deep snow, `pressCS` uses the swept volume of the legs to shape the floor of the trench. The walls flare towards the top according to the depth and cohesion of the snow. The soles press their tread into the floor. Along the rim, `liftPatches` raises groups of cells. Contact at the centre of a patch determines how far the whole slab lifts. The fracture starts at a fixed point and the slab can fold outwards as it rises. A second pass over that spot finds less snow to lift.
+1. **Compression.** In deep snow, `pressCS` uses the swept volume of the legs to shape the floor of the trench. The soles press their tread into the floor. The walls flare towards the top according to the depth and cohesion of the snow. Along the rim, `liftPatches` tracks contact with small patches fixed in world space. A cohesive patch lifts with a broad, nearly flat top. Loose powder forms a softer mound. Both profiles have the same integrated weight. The difference in load between the start and end of the sweep drives the lift. A second pass over that spot finds less snow to lift.
 2. **Lateral movement.** `mobiliseCS` estimates the sideways push of a shin, boot or ball. As a shin advances along one side of the trench, some of the pressure opening the trench also pushes grains towards that side. `driftCS` transfers thickness and momentum between neighbouring cells. Dry friction stops each patch within a few centimetres. Airborne powder and clumps follow their own trajectories.
 3. **Settling.** `settleCS` applies the net change and limits the amount of snow that can fill the space under a boot or the ball. The two transport maps use 16 MiB in total, or 4 MiB with `--compact`. This thin-layer model approximates compaction. Only a fraction of the displaced snow builds up along the edges.
 4. **Visible surface.** After settling, `crumbleCS` reuses the contact texture to reconstruct the visible surface. It samples the trench within a 5.5 cm radius and rounds off narrow ridges. Fine grains collect between prints on the floor, with larger clumps on the banks. This detail stays fixed to the ground and fades as the trench fills. The terrain, settled clumps and their shadows use this profile. The simulation continues to read the physical surface so the extra grain cannot trigger new waves. Native mode also skips this reconstruction.
@@ -129,7 +129,9 @@ The compute passes in [field.hlsl](shaders/field.hlsl) build the track in stages
 
 [Granules.cpp](Granules.cpp) emits fragments in irregular clusters. Large slabs on the rim of a deep trench can break apart, dividing their original volume among the pieces. [clods.hlsl](shaders/clods.hlsl) handles contact with the deformed snow, rotation, bounce and deposition.
 
-In deep snow, `seatShoulder` locates the crest along the existing wall. Over 64–115 ms of simulation time, a slab lifts and folds sideways according to its size and local cohesion. Lateral travel is limited to 3.7 cm. `foldStep` distributes the crumbling outer layer along the path, shrinking the core as the deposit merges with the ground. Larger cores remain partly buried, share the grain of the wall, cast shadows and can be dislodged again.
+In deep snow, `seatShoulder` finds the crest and aligns a slab with the wall. A slab can have up to two smaller ends. All three pieces share a pivot and an outward stroke of up to 3.7 cm. During the first quarter of the lift they move together. Compaction, local cohesion and support under each end determine which seams give way. A weak end can tip back into the cut by up to 2.8 cm, exposing the matching fracture faces. Both ends finish on the original 65–100 ms clock. Each piece carries the shared motion in its own record so the GPU can process the whole group in parallel, even across a wrap in the buffer.
+
+`foldStep` sheds powder along the short arc and shrinks the solid core by the same volume fraction. Powder collects across intact seams and at the foot of the wall. A folding piece only restarts local settling where it deposits powder. The embedded cores share the grain of the wall, cast shadows and can be dislodged again. The model approximates breakage at contact. Fractures do not travel across untouched ground.
 
 Snowfall deposits powder and wind favours sheltered hollows. While a boot or the ball occupies a hollow, new snow builds up around it. In dry, still weather, tracks persist after the brief initial settling period. In the **F1** panel, turn off **Track refill** to keep flakes visible without automatically filling the tracks.
 
@@ -151,6 +153,7 @@ Run these examples from the Wicked Engine root. On Windows, replace `./Samples/S
 ./Samples/Snow/run.sh --help
 ./Samples/Snow/run.sh --help-panel
 ./Samples/Snow/run.sh --walk --deep --feet
+./Samples/Snow/run.sh --stroll --deep --feet --light 5 --slow
 ./Samples/Snow/run.sh --orbit --packed --feet
 ./Samples/Snow/run.sh --shade --deep --feet
 ./Samples/Snow/run.sh --boughs --deep --light 5
@@ -177,7 +180,7 @@ cmake --build build/snow --target SnowCheck
 
 * **Transport.** For one second the tests sample GPU motion on both sides of the trail every other frame. They check that the push follows the moving leg, distant areas stay still and transport conserves volume.
 * **Track shape.** The tests read back the visible geometry along a section the hiker has crossed. They check for a continuous floor between the boots, a wider section at 15% of local depth than at 70%, edges that come to rest and unchanged snow in the distance.
-* **Fracture and lighting.** The tests follow slabs as they break away, checking that the short sideways motion stops as they settle into the bank. They measure how much snow remains within 5.5 cm of the rim, check volume at fracture and read back the lighting in a deep print before and after fresh snow fills it.
+* **Fracture and lighting.** The tests check that complementary break faces start together and that the pieces share the original volume. GPU readbacks track the initial lift, the separation of unsupported ends and the last movement before the clumps settle. The tests also measure deposits within 5.5 cm of the rim and light in a deep print as snow fills it.
 * **Spruces.** Checks cover local contact, branch motion and cover on the GPU, trunk impacts, the **K** interaction, snow landing on the ground, resets and new snowfall restoring branch cover.
 
 ## Recording video
@@ -211,6 +214,7 @@ cmake --build build/snow --target Snow --parallel 4
 
 * **glTF importer.** The editor's importer loads the ball, hiker and spruces. In the revision above, `tinygltf::FsCallbacks` leaves its `user_data` pointer uninitialised. CMake generates a private copy of the importer in the build directory with `callbacks{}` at the two affected sites. The source in `Editor` stays unchanged.
 * **Linux, Vulkan and NVIDIA 620.85.02.** On an RTX 5060 Ti, the NVIDIA compiler aborted while creating the pipeline for `raytraceCS_rtapi`. A standalone Vulkan test reproduced the abort with the same SPIR-V module. Pipeline creation succeeded on an RTX 3060 Ti with the same driver. Wicked prepares this path tracing pipeline at startup, even though Snow uses `RenderPath3D` exclusively. On that driver version, when ray tracing is available and shaders compile at runtime, [prepareShaderCache](Renderer.cpp) substitutes a [no-op kernel](shaders/rasterOnly.hlsl) for that one entry in the sample's private `shaders/spirv/snow-raster/` cache. This disables path tracing in that configuration of the sample. Snow's own passes, Wicked's mesh deformation and Vulkan resource management run as usual. Builds with embedded shaders skip this workaround.
+* **Vulkan shutdown.** Snow retires its swap chain and dynamic pipelines while SDL still owns the window. On Linux with NVIDIA 620.85.02, a compiler worker can still be active after the GPU and Wicked's jobs finish. On that driver, Snow checks for a short period of low process CPU use after shutting down its own workers and audio. This is a best-effort workaround limited to 400 samples at 25 ms intervals. It only affects exit.
 * **Shader snapshots.** Each build uses a copy of the shaders identified by a hash of their contents. An existing executable keeps its matching data layout while you work on the next version. Rebuild the `Snow` target after editing C++ or HLSL. The development option `-DSNOW_LIVE_SHADERS=ON` reads files directly from the source tree on both platforms.
 
 ### Credits

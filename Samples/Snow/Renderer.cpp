@@ -1,7 +1,41 @@
 #include "Snow.h"
+#include <ctime>
 
 namespace snow
 {
+#if defined(__linux__)
+static bool needsNvidiaWorkaround()
+{
+    auto* device = GetDevice();
+    return device->GetShaderFormat() == ShaderFormat::SPIRV && device->GetVendorId() == 0x10de &&
+           device->GetDriverDescription().find("620.85.02") != std::string::npos;
+}
+#endif
+
+void Renderer::finishCompilation()
+{
+#if defined(__linux__)
+    // This driver can keep optimizing after vkDeviceWaitIdle, then crash
+    // inside gpucomp as the process exits. With Snow's workers and audio
+    // stopped, look for a short quiet interval. This is a bounded heuristic,
+    // not a Vulkan fence. It never runs during startup or rendering.
+    if (!needsNvidiaWorkaround())
+        return;
+
+    std::clock_t last = std::clock();
+    int quiet = 0;
+    for (int i = 0; i < 400 && quiet < 3; ++i)
+    {
+        wi::helper::Sleep(25);
+        const std::clock_t now = std::clock();
+        if (now == std::clock_t(-1) || now < last)
+            break;
+        quiet = now - last < CLOCKS_PER_SEC / 400 ? quiet + 1 : 0;
+        last = now;
+    }
+#endif
+}
+
 bool Renderer::prepareShaderCache()
 {
 #if defined(__linux__)
@@ -9,10 +43,8 @@ bool Renderer::prepareShaderCache()
     // vkCreateComputePipelines aborts inside libnvidia-gpucomp for that kernel.
     // Keep Snow's raster-only replacement out of the regular shader cache.
     auto* device = GetDevice();
-    constexpr uint32_t nvidia = 0x10de;
-    if (device->GetShaderFormat() != ShaderFormat::SPIRV || device->GetVendorId() != nvidia ||
-        !device->CheckCapability(GraphicsDeviceCapability::RAYTRACING) || wi::renderer::GetShaderDumpCount() ||
-        device->GetDriverDescription().find("620.85.02") == std::string::npos)
+    if (!needsNvidiaWorkaround() || !device->CheckCapability(GraphicsDeviceCapability::RAYTRACING) ||
+        wi::renderer::GetShaderDumpCount())
         return true;
 
     const std::string cache = wi::renderer::GetShaderPath() + "snow-raster/";

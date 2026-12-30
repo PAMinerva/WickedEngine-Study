@@ -45,7 +45,7 @@ static const float legPadding = .176;
 
 // A patch breaks along its own edge. Its centre determines when the
 // moving contact reaches all its grains. The kernel is round in world space.
-float liftPatches(float2 p, float2 ab, float2 start, float travel)
+float liftPatches(float2 p, float2 ab, float2 start, float travel, float cohesion)
 {
     float2 forward = ab / travel;
     float along = dot(p - start, forward);
@@ -63,8 +63,15 @@ float liftPatches(float2 p, float2 ab, float2 start, float travel)
         float2 offset = (float2(id) + .78 * (seed.xy - .5) - grid) * spacing;
         float contact = along + dot(offset, turn(forward)) - (.032 + .036 * seed.y);
         float2 pulse = smoothstep(-.032, .032, float2(contact, contact - travel));
-        float area = saturate(1. - dot(offset, offset) / square(.089 + .056 * seed.z));
-        lifted += (pulse.x - pulse.y) * area * area * (1.89 - .89 * area) * (.42 + 1.16 * seed.x);
+        // A cohesive cap takes load first, then lifts as one patch.
+        // Difference the cumulative response at the sweep endpoints.
+        // Both profiles integrate to .4075 over squared radius.
+        pulse = lerp(pulse, smoothstep(.14, .87, pulse), cohesion);
+        float r2 = dot(offset, offset) / square(.089 + .056 * seed.z);
+        float area = saturate(1. - r2);
+        float powder = area * area * (1.89 - .89 * area);
+        float cap = 1. - smoothstep(.155, .66, r2);
+        lifted += (pulse.x - pulse.y) * lerp(powder, cap, cohesion) * (.42 + 1.16 * seed.x);
     }
     return lifted;
 }
@@ -118,8 +125,10 @@ void pressCS(uint2 cell : SV_DispatchThreadID)
             mouth = min(mouth, rLeg + .049);
             float rise = max(0., base - centre.y);
             float lobe = 0.;
+            float cohesion = 0.;
             if (rLeg > shinLimit)
             {
+                cohesion = 1. - bankSlip(p);
                 float release = smoothstep(.10, .35, rise);
                 float bend = noise(p * 1.95 + 6.7) + .42 * shelf;
                 float shape = noise(turn(p) * 4.2 + 219.) + .48 * noise(p * 11.1);
@@ -176,6 +185,10 @@ void pressCS(uint2 cell : SV_DispatchThreadID)
                     float incline = smoothstep(.05, .45, clear) * smoothstep(1., .48, clear);
                     cut += (.035 * vein + .043 * (scales - .53) + .038 * support) * incline;
                     cut += (.038 * fault - .062 * friableWall) * incline;
+                    // A weak section tears out of the lip. A firmer one
+                    // leaves a shoulder above the same undisturbed floor.
+                    float shoulder = smoothstep(.01, .16, clear) * smoothstep(.61, .28, clear);
+                    cut += .072 * (cohesion - .43) * shoulder;
                 }
                 else
                 {
@@ -197,12 +210,12 @@ void pressCS(uint2 cell : SV_DispatchThreadID)
             if (rLeg > shinLimit && r < .429 && h > base - .12 && rise > .07 && travel2 > 1e-9)
             {
                 float travel = sqrt(travel2);
-                float load = saturate(s.b.w / (.066 * travel)) * liftPatches(p, ab, s.a.xz, travel);
+                float load = saturate(s.b.w / (.066 * travel)) * liftPatches(p, ab, s.a.xz, travel, cohesion);
                 float3 crust = float3(p.x, base, p.y);
                 float grains = tufts(crust).w + .61 * aggregates(crust * 22.35 + 10.77).w;
                 float bank = (.096 + .126 * lobe + .184 * grains + .021 * chip) * smoothstep(.424, .316, r);
                 float available = smoothstep(-.120, -.036, h - base) * saturate(1. - .32 * mem.g);
-                float limit = .062 + .035 * lobe + .019 * grains;
+                float limit = .066 + .031 * lobe + .018 * grains + .024 * cohesion;
                 float pile = max(0., limit - max(0., h - base)) * (1. - exp(-bank * load / limit)) * available;
                 pile *= smoothstep(.07, .19, rise) * smoothstep(.117, .011, edge);
                 h += pile;

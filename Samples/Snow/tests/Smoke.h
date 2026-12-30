@@ -105,6 +105,51 @@ struct Smoke
     wi::vector<SnowClod> lastFolds;
     int folding = 0, rolledOut = 0, joints = 0;
     float maxArc = 0, joinMotion = 0;
+    int joined = 0, intact = 0, torn = 0;
+    float onsetDrift = 0, heldDrift = 0, peeled = 0, maxSpan = 0;
+    bool synchronous = true;
+
+    // Pair each end with its root in the completed GPU readback. A split
+    // produces at most two ends and can wrap around the fragment pool.
+    void checkBonds()
+    {
+        for (size_t j = 0; j < lastFolds.size(); ++j)
+        {
+            const auto& c = lastFolds[j];
+            if (c.state != CLOD_LIFTING || c.radius <= 0 || c.bond.x == 0)
+                continue;
+            for (size_t i = 1; i <= 2; ++i)
+            {
+                size_t k = (j + CLOD_CAPACITY - i) % CLOD_CAPACITY;
+                if (k >= lastFolds.size())
+                    continue;
+                const auto& root = lastFolds[k];
+                if (root.state != CLOD_LIFTING || root.radius <= 0 || root.bond.x != 0 || root.bond.z != c.bond.z)
+                    continue;
+                synchronous &= std::abs(c.velocity.y - root.velocity.y) < .0001f;
+                Vec tangent{c.seam.x, 0, c.seam.y};
+                Vec drift = flat(c.pos - root.pos) - tangent * c.bond.x;
+                if (c.velocity.y >= .75f)
+                {
+                    ++joined;
+                    maxSpan = std::max(maxSpan, length(c.pos - root.pos) / (c.radius + root.radius));
+                    onsetDrift = std::max(onsetDrift, length(drift));
+                }
+                else if (c.velocity.y < .5f && c.bond.w < .1f)
+                {
+                    ++intact;
+                    heldDrift = std::max(heldDrift, length(drift));
+                }
+                else if (c.velocity.y < .5f && c.bond.w > .6f)
+                {
+                    ++torn;
+                    peeled = std::max(peeled, -dot(drift, unit(flat(root.velocity))));
+                }
+                break;
+            }
+        }
+    }
+
     void checkFolds(const SnowPath& path)
     {
         const auto& r = path.snow;
@@ -139,10 +184,17 @@ struct Smoke
         lastFolds.resize(r.fragmentCount);
         if (!lastFolds.empty())
             memcpy(lastFolds.data(), data.data(), lastFolds.size() * sizeof(SnowClod));
+        checkBonds();
         if (path.frames != 798)
             return;
         printf("Snow: %d / %d outward movements, %.2f mm max travel, %.2f mm mean final shift\n",
                rolledOut, folding, maxArc * 1000, joinMotion * 1000 / std::max(1, joints));
+        printf("Snow: fracture samples %d joined, %d held, %d torn, max %.3f / %.3f / %.3f mm, span %.2f\n",
+               joined, intact, torn, onsetDrift * 1000, heldDrift * 1000, peeled * 1000, maxSpan);
+        expect(joined >= 3 && synchronous && onsetDrift < .0001f, "a new split rises as one piece");
+        expect(maxSpan < 1.10f, "ends touch the slab during the initial lift");
+        expect(intact && heldDrift < .0032f, "supported ends stay attached");
+        expect(torn && peeled > .002f && peeled < .029f, "a weak end can peel back into the cut");
         expect(folding >= 12 && rolledOut > .45f * folding, "the hinge carries the slab outwards");
         expect(maxArc > .008f && maxArc < .038f, "a rising piece stays within a few cm of its root");
         expect(joints >= 3 && joinMotion < joints * .003f, "the lateral fold comes to rest before embedding");
@@ -522,6 +574,31 @@ struct Smoke
         for (int i = 0; i < slabs; ++i)
             test.crumble({}, {1, 0, 0}, .052f, CLOD_LIP);
         expect(test.fragments.size() == slabs && test.crust.state == seed, "independent fracture randomness");
+
+        test.clear(true);
+        test.snowType = DEEP;
+        for (int i = 0; i < slabs; ++i)
+            test.crumble({}, {1, 0, 0}, .052f, CLOD_SHOULDER);
+        const SnowClod* root = nullptr;
+        bool matched = true;
+        volume = 0;
+        for (const auto& c : test.fragments)
+        {
+            float ratio = c.radius / .052f;
+            volume += ratio * ratio * ratio;
+            if (c.bond.x == 0)
+                root = &c;
+            else if (root)
+            {
+                float span = c.bond.x > 0 ? root->seam.w + c.seam.z : root->seam.z + c.seam.w;
+                matched &= root->bond.z == c.bond.z && root->bond.y == c.bond.y
+                        && length(c.pos - root->pos) == 0 && std::abs(span - std::abs(c.bond.x)) < 1e-6f;
+            }
+            else
+                matched = false;
+        }
+        expect(matched && test.fragments.size() > slabs, "a slab starts on a single hinge with matching faces");
+        expect(std::abs(volume - slabs) < .0005f && test.crust.state == seed, "splitting a shoulder preserves supply");
 
         test.clear();
         test.snowType = FRESH;

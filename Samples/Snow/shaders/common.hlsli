@@ -300,10 +300,18 @@ float3 crustNormal(float2 p)
         float3(crustHeight(p - dx) - crustHeight(p + dx), 2 * dx.x, crustHeight(p - dx.yx) - crustHeight(p + dx.yx)));
 }
 
-float3 surfaceNormal(float2 p, float dx)
+float3 surfaceNormal(float2 p, float dx, out float meanHeight)
 {
     float2 x = float2(dx, 0), z = x.yx;
-    return normalize(float3(height(p - x) - height(p + x), 2 * dx, height(p - z) - height(p + z)));
+    float4 h = float4(height(p - x), height(p + x), height(p - z), height(p + z));
+    meanHeight = dot(h, .25);
+    return normalize(float3(h.x - h.y, 2 * dx, h.z - h.w));
+}
+
+float3 surfaceNormal(float2 p, float dx)
+{
+    float meanHeight;
+    return surfaceNormal(p, dx, meanHeight);
 }
 
 float3 lightCoord(float3 p)

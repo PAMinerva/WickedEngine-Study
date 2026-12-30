@@ -76,6 +76,7 @@ struct Renderer
     std::array<float, TREE_COUNT> shadowLoad{};
     uint32_t particleCount = 0;
     static bool prepareShaderCache();
+    static void finishCompilation();
     bool init(Simulation& sim);
     void resize(Texture& depth);
     void update(Simulation& sim, const wi::scene::CameraComponent& cam, float dt, float focal, float aperture);

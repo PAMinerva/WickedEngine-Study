@@ -168,7 +168,7 @@ extern const char* const presetNames[LIGHT_COUNT];
 extern const char* const layerNames[LAYER_COUNT];
 
 using Particle = SnowParticle;
-static_assert(sizeof(Particle) == 48 && sizeof(SnowClod) == 48);
+static_assert(sizeof(Particle) == 48 && sizeof(SnowClod) == 80);
 
 struct SnowProfile
 {

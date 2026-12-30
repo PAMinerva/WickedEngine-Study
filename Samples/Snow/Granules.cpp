@@ -18,7 +18,10 @@ void Simulation::crumble(Vec p, Vec impulse, float r, int state)
                 : state == CLOD_LIP      ? crust.range(-.238f, .048f)
                                          : crust.range(-.48f, -.06f);
     const size_t primary = fragments.size();
-    fragments.push_back({p, r, impulse, seed, crust() * tau, 0, embed, float(state)});
+    const bool shoulder = state == CLOD_SHOULDER;
+    fragments.push_back({p, r, impulse, seed, crust() * tau, 0, embed, float(state), {}, {}});
+    if (shoulder)
+        fragments.back().bond = {0, r, seed, 0};
     if ((state != CLOD_LIP && state != CLOD_SHOULDER) || r < .034f || deep() < .3f)
         return;
 
@@ -26,15 +29,31 @@ void Simulation::crumble(Vec p, Vec impulse, float r, int state)
     // part of its volume, leaving the timing and supply of the next break
     // independent of the number of pieces in this one.
     Random crack{crust.state ^ 0x7d1b3a5du};
-    Vec tangent = cross({0, 1, 0}, impulse) * (crack() < .5f ? -1.f : 1.f);
+    Vec tangent = cross({0, 1, 0}, impulse);
+    float side = crack() < .5f ? -1.f : 1.f;
     float retained = 1;
     int chips = int(state == CLOD_SHOULDER ? crack.range(.51f, 2.55f) : crack.range(.70f, 2.93f));
     for (int j = 0; j < chips && fragments.size() < CLOD_CAPACITY; ++j)
     {
         float fraction = j ? crack.range(.38f, .52f) : crack.range(.49f, .69f);
-        Vec centre = p + tangent * ((j ? -r : r) * crack.range(.68f, 1.53f));
-        float attachment = state == CLOD_SHOULDER ? crack.range(-.064f, .245f) : crack.range(-.19f, .02f);
-        fragments.push_back({centre, r * fraction, impulse, crack(), crack() * tau, 0, attachment, float(state)});
+        // A rolling ball chips the lip immediately. Buried legs first load
+        // one coherent slab. All its lobes must locate exactly the same
+        // hinge on the GPU, even if a slot is reused on the next step.
+        float offset = (j ? -side : side) * r * (shoulder ? crack.range(.69f, 1.01f) : crack.range(.68f, 1.53f));
+        Vec centre = shoulder ? p : p + tangent * offset;
+        float attachment = shoulder ? embed + crack.range(-.19f, -.017f) : crack.range(-.19f, .02f);
+        fragments.push_back({centre, r * fraction, impulse, crack(), crack() * tau, 0, attachment, float(state), {}, {}});
+        if (shoulder)
+        {
+            // Give the two sides of the break complementary faces. Their
+            // distances add up to the original centre-to-centre spacing.
+            auto& tip = fragments.back();
+            tip.bond = {offset, r, seed, 0};
+            float span = std::abs(offset);
+            float face = span / (1 + fraction);
+            (offset > 0 ? fragments[primary].seam.w : fragments[primary].seam.z) = face;
+            (offset > 0 ? tip.seam.z : tip.seam.w) = span - face;
+        }
         retained -= fraction * fraction * fraction;
     }
     fragments[primary].radius *= std::cbrt(retained);

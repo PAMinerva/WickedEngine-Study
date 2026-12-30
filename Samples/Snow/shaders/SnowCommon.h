@@ -60,6 +60,11 @@ struct SnowClod
     float3 velocity;
     float seed;
     float roll, cover, embed, state;
+    // Signed offset along the rim, original radius, shared seed, local failure.
+    // The members of a slab can occupy opposite ends of the ring buffer.
+    float4 bond;
+    // Tangent in world XZ and distances to the two break faces (0 = uncut).
+    float4 seam;
 };
 struct Stamp
 {

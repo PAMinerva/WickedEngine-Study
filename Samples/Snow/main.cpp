@@ -9,6 +9,22 @@
 
 using namespace snow;
 
+// The normal initialization screen ends while object pipelines can still
+// be compiling. Keep the window responsive without ticking the scene.
+struct SnowApplication final : wi::Application
+{
+    void Compose(wi::graphics::CommandList cmd) override
+    {
+        wi::Application::Compose(cmd);
+        if (GetActivePath())
+            return;
+        const int remaining = wi::renderer::IsPipelineCreationActive();
+        wi::font::Params label(canvas.GetLogicalWidth() * .5f, canvas.GetLogicalHeight() * .5f, 18,
+                               wi::font::WIFALIGN_CENTER, wi::font::WIFALIGN_CENTER);
+        wi::font::Draw("Preparing graphics pipelines   " + std::to_string(remaining), label, cmd);
+    }
+};
+
 static Options parse(int argc, char** argv)
 {
     Options o;
@@ -184,7 +200,7 @@ int main(int argc, char** argv)
     {
         if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0)
         {
-            puts(R"(Snow 4.7  /  Wicked Engine
+            puts(R"(Snow 4.8  /  Wicked Engine
 Snow [options]
 
 Walking and interaction
@@ -270,7 +286,7 @@ F1 opens the controls and effects panel. Esc closes the panel, tour or demo.)");
     if (!wi::renderer::GetShaderDumpCount())
         wi::renderer::SetShaderPath(dir + "shaders/");
 #if defined(SDL2) || defined(SDL3)
-    constexpr const char* title = "Snow 4.7  /  Wicked Engine";
+    constexpr const char* title = "Snow 4.8  /  Wicked Engine";
 #endif
 #ifdef SDL2
     auto system = sdl2::make_sdlsystem(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_EVENTS | SDL_INIT_GAMECONTROLLER);
@@ -294,13 +310,13 @@ F1 opens the controls and effects panel. Esc closes the panel, tour or demo.)");
     RegisterClassExW(&wc);
     RECT client{0, 0, options.width, options.height};
     AdjustWindowRect(&client, WS_OVERLAPPEDWINDOW, FALSE);
-    auto window = CreateWindowExW(0, wc.lpszClassName, L"Snow 4.7  /  Wicked Engine", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT,
+    auto window = CreateWindowExW(0, wc.lpszClassName, L"Snow 4.8  /  Wicked Engine", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT,
                                   CW_USEDEFAULT, client.right - client.left, client.bottom - client.top, nullptr,
                                   nullptr, wc.hInstance, nullptr);
 #endif
     // Destroy the Vulkan device before the SDL window and the validation
     // layer's process-wide tables, including on early returns.
-    wi::Application app;
+    SnowApplication app;
     app.allow_hdr = false;
     app.swapChain.desc.vsync = options.frames == 0;
 #if defined(SDL2) || defined(SDL3)
@@ -380,14 +396,17 @@ F1 opens the controls and effects panel. Esc closes the panel, tour or demo.)");
             break;
         if (!path)
         {
-            // A cold shader cache can take several seconds. Let Wicked show
-            // its normal startup screen and keep processing window events.
-            if (!options.hidden && !wi::initializer::IsInitializeFinished())
+            // Object pipelines keep compiling after engine initialization.
+            // Wicked publishes them before the first update in app.Run().
+            // Keep pumping events without advancing the walk or a capture.
+            if (!wi::initializer::IsInitializeFinished() || wi::renderer::IsPipelineCreationActive())
             {
-                app.Run();
+                if (options.hidden)
+                    wi::helper::Sleep(10);
+                else
+                    app.Run();
                 continue;
             }
-            wi::initializer::WaitForInitializationsToFinish();
             path = std::make_unique<SnowPath>(options);
             path->init(app.canvas);
             path->Load();
@@ -461,15 +480,43 @@ F1 opens the controls and effects panel. Esc closes the panel, tour or demo.)");
             done = true;
         }
     }
+    // Close promptly even if startup work is still using the device.
+#if defined(SDL2) || defined(SDL3)
+    SDL_HideWindow(window.get());
+#else
+    windowApp = nullptr;
+    ShowWindow(window, SW_HIDE);
+#endif
     if (!path)
         wi::initializer::WaitForInitializationsToFinish();
+    while (wi::renderer::IsPipelineCreationActive())
+        wi::helper::Sleep(10);
     if (raw && fflush(raw.get()) != 0)
         code = 3;
     wi::graphics::GetDevice()->WaitForGPU();
     app.ActivatePath(nullptr);
     path.reset();
     wi::scene::GetScene().Clear();
+#if defined(SDL2) || defined(SDL3)
+    auto* device = wi::graphics::GetDevice();
+    if (device->GetShaderFormat() == wi::graphics::ShaderFormat::SPIRV)
+    {
+        // Vulkan lists retain their last swap chain until reuse. Recycle the
+        // lists that presented this window while SDL still owns its surface.
+        // Bound the loop in case another subsystem also holds a reference.
+        for (int i = 0; i < 64 && app.swapChain.internal_state.use_count() > 1; ++i)
+            device->BeginCommandList();
+        app.swapChain = {};
+        // Retire dynamic pipelines and the surface before tearing down the
+        // device. Deferred deletes need a full buffer cycle plus one submit.
+        device->ClearPipelineStateCache();
+        device->SubmitCommandLists();
+        device->FlushDeallocations();
+        device->WaitForGPU();
+    }
+#endif
     wi::jobsystem::ShutDown();
     wi::audio::Deinitialize();
+    Renderer::finishCompilation();
     return code;
 }
