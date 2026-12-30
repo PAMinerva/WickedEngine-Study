@@ -19,7 +19,8 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 file(GLOB SNOW_SHADERS CONFIGURE_DEPENDS shaders/*.hlsl shaders/*.hlsli shaders/*.h)
-set_source_files_properties(${SNOW_SHADERS} PROPERTIES HEADER_FILE_ONLY TRUE)
+# DXC compiles these at runtime with the entry points selected by Renderer.cpp.
+set_source_files_properties(${SNOW_SHADERS} PROPERTIES HEADER_FILE_ONLY TRUE VS_TOOL_OVERRIDE "None")
 
 # In c7cb0dd tinygltf::FsCallbacks has an uninitialized user_data pointer.
 # Value-initialize it in Snow's build tree only. Use the original source
@@ -43,10 +44,11 @@ add_executable(Snow
 target_link_libraries(Snow PRIVATE WickedEngine)
 target_compile_options(Snow PRIVATE ${engine_flags})
 target_precompile_headers(Snow PRIVATE <WickedEngine.h>)
-target_compile_definitions(Snow PRIVATE
-    ${engine_defines}
-    SNOW_ASSETS="${CMAKE_CURRENT_SOURCE_DIR}/assets/"
-    SNOW_ENGINE_SOURCES="${WICKED_ROOT_DIR}/WickedEngine/")
+if (MSVC)
+    target_compile_options(Snow PRIVATE /bigobj)
+    # Renderer.cpp has per-build definitions that are absent from the shared PCH.
+    set_source_files_properties(Renderer.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
+endif()
 
 # Compile each executable against its own source snapshot. It may be
 # launched while shader code or the shared constant-buffer layout is
@@ -70,6 +72,29 @@ else()
         configure_file("${src}" "${SNOW_SHADER_DIR}/${name}" COPYONLY)
     endforeach()
 endif()
+
+set(SNOW_ASSET_DIR "${CMAKE_CURRENT_SOURCE_DIR}/assets")
+set(SNOW_ENGINE_DIR "${WICKED_ROOT_DIR}/WickedEngine")
+if (WIN32 AND NOT SNOW_LIVE_SHADERS)
+    # main() switches to the executable directory before loading resources.
+    # Keep host paths out of the Windows build, including when cross-compiling.
+    set(copy_tree copy_directory)
+    if (CMAKE_VERSION VERSION_GREATER_EQUAL 3.26)
+        set(copy_tree copy_directory_if_different)
+    endif()
+    set(runtime "$<TARGET_FILE_DIR:Snow>/runtime")
+    add_custom_target(SnowRuntime
+        COMMAND ${CMAKE_COMMAND} -E ${copy_tree} "${SNOW_ASSET_DIR}" "${runtime}/assets"
+        COMMAND ${CMAKE_COMMAND} -E ${copy_tree} "${SNOW_ENGINE_DIR}/shaders" "${runtime}/WickedEngine/shaders"
+        COMMAND ${CMAKE_COMMAND} -E ${copy_tree} "${SNOW_SHADER_DIR}" "${runtime}/Snow/${SNOW_SHADER_KEY}"
+        VERBATIM)
+    add_dependencies(Snow SnowRuntime)
+    set(SNOW_ASSET_DIR "runtime/assets")
+    set(SNOW_ENGINE_DIR "runtime/WickedEngine")
+    set(SNOW_SHADER_DIR "runtime/Snow/${SNOW_SHADER_KEY}")
+endif()
+target_compile_definitions(Snow PRIVATE ${engine_defines}
+    SNOW_ASSETS="${SNOW_ASSET_DIR}/" SNOW_ENGINE_SOURCES="${SNOW_ENGINE_DIR}/")
 set_property(SOURCE Renderer.cpp APPEND PROPERTY COMPILE_DEFINITIONS
     SNOW_SHADERS="${SNOW_SHADER_DIR}/" SNOW_SHADER_KEY="${SNOW_SHADER_KEY}")
 set_target_properties(Snow PROPERTIES FOLDER Samples

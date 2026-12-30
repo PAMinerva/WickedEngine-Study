@@ -6,15 +6,46 @@ Snow uses C++ and HLSL. At startup, Wicked Engine builds the scene from glTF mod
 
 ## Quick start
 
-From the root of a Wicked Engine checkout on Linux, run
+Snow has a standalone CMake project under `Samples/Snow`. To get the sample and the matching version of Wicked Engine together, run
+
+```sh
+git clone --depth 1 --branch ai-slop https://github.com/PAMinerva/WickedEngine-Study.git
+cd WickedEngine-Study
+```
+
+Run the commands below from the repository root. The first launch compiles shaders and can take a while. The repository includes DXC and all [assets](assets/README.md), so the demo runs offline.
+
+Press **F1** for controls, **T** for the tour or **O** for a guided walk.
+
+### Windows x64
+
+Use Visual Studio 2022 with **Desktop development with C++**, the Windows SDK and [CMake 3.21 or later](https://cmake.org/cmake/help/latest/generator/Visual%20Studio%2017%202022.html). Open PowerShell in the repository root. These commands generate a separate project for Snow and build it with Wicked Engine.
+
+```powershell
+cmake -S Samples/Snow -B build/snow-win -G "Visual Studio 17 2022" -A x64
+cmake --build build/snow-win --config Release --target Snow
+.\build\snow-win\Release\Snow.exe --tour
+```
+
+Wicked Engine defaults to **DirectX 12** on Windows. To try Vulkan, run `.\build\snow-win\Release\Snow.exe vulkan --tour`. Run with `--help` to see the sample options.
+
+For a quick rendering check, run
+
+```powershell
+.\build\snow-win\Release\Snow.exe --hidden --width 960 --height 540 --frames 90 --capture Snow.png
+```
+
+Look for `Snow.png` in the directory where you ran the command and `Snow.log` beside the executable. Keep `Snow.exe`, `dxcompiler.dll` and the entire `runtime` folder together in a writable directory. CMake copies the assets and shader sources there for the default build.
+
+**Verification.** The x64 Release build was cross-compiled and linked on Linux with clang-cl and LLD 23.1.7, the Visual C++ 14.44 libraries and Windows SDK 10.0.26100. DXC compiled all 51 sample shader entry points to DXIL with Wicked Engine's root signature. A native Visual Studio build and a Windows GPU run still need verification.
+
+### Linux
 
 ```sh
 ./Samples/Snow/run.sh
 ```
 
-The first run configures CMake, builds `Snow` and populates the shader cache. You'll need a C++17 compiler, CMake 3.19 or later, Ninja, SDL2 development libraries, a graphical session and a Vulkan GPU and driver compatible with Wicked Engine. The repository includes DXC. All [assets](assets/README.md) are local, so the demo runs offline.
-
-Press **F1** for controls, **T** for the tour or **O** for a guided walk. Use `./Samples/Snow/run.sh --help` to list the command-line options.
+The first run configures CMake and builds `Snow`. You'll need a C++17 compiler, CMake 3.19 or later, Ninja, SDL2 development libraries, a graphical session and a Vulkan GPU and driver compatible with Wicked Engine. Use `./Samples/Snow/run.sh --help` to list the command-line options.
 
 To launch an existing build, run `./build/snow/Snow`. Keep the source tree in place because CMake records the asset paths at build time. Set `SNOW_BUILD_DIR` to choose a dedicated build directory or `CMAKE_BUILD_PARALLEL_LEVEL` to adjust the number of build jobs. If you have an older build in `build/Samples/Snow`, run `./Samples/Snow/run.sh` to create the separate build.
 
@@ -114,7 +145,7 @@ This is a real-time visual simulation. The height field cannot represent undergr
 
 ## Reproducing scenes and running tests
 
-Run these commands from the Wicked Engine root. Use `--compact` to reduce the simulation grid to 1024 × 1024 and lower the particle count. Use `--packed` for the firmer snow type. A hidden window (`--hidden`) still requires a display and GPU. To build with SDL3, add `-DWICKED_USE_SDL3=ON` to the CMake configuration command below.
+Run these examples from the Wicked Engine root. On Windows, replace `./Samples/Snow/run.sh` with `.\build\snow-win\Release\Snow.exe`. Use `--compact` to reduce the simulation grid to 1024 × 1024 and lower the particle count. Use `--packed` for the firmer snow type. A hidden window (`--hidden`) still requires a display and GPU.
 
 ```sh
 ./Samples/Snow/run.sh --help
@@ -132,10 +163,15 @@ Run these commands from the Wicked Engine root. Use `--compact` to reduce the si
 ./Samples/Snow/run.sh --native
 ./Samples/Snow/run.sh --hidden --width 1536 --height 864 --fps 60 --frames 66 --capture Snow.png
 ./Samples/Snow/run.sh --hidden --autowalk --frames 180 --first 30 --stride 30 --sequence step-
-cmake --build build/snow --target SnowCheck
 ```
 
-With `--boughs` the hiker stops after brushing past a branch. Use `--shake` to add an automatic shake at the end of the walk. Captures with `--frames` use a fixed time step, 60 Hz by default. Add `--ui` to include captions or controls. The default log file is `build/snow/Snow.log`.
+With `--boughs` the hiker stops after brushing past a branch. Use `--shake` to add an automatic shake at the end of the walk. Captures with `--frames` use a fixed time step, 60 Hz by default. Add `--ui` to include captions or controls. On Linux the default log file is `build/snow/Snow.log`.
+
+### Interaction tests on Linux
+
+```sh
+cmake --build build/snow --target SnowCheck
+```
 
 `SnowCheck` runs the [SDL interaction tests](tests/Smoke.h) in granular, native and compact modes. It checks materials, input, movement, deformation, refill, deposits and powder.
 
@@ -163,7 +199,7 @@ The `tour` recording includes the English captions. The `deep`, `fresh` and `pac
 
 ## Integration and credits
 
-Copy `Samples/Snow` into a Wicked Engine checkout. This version was tested with [commit `c7cb0dd6762f`](https://github.com/turanszkij/WickedEngine/commit/c7cb0dd6762f50cda8112c5c856a563734394e76). The [sample's CMake project](CMakeLists.txt) uses the repository's `WickedEngine` target. To build manually, run these commands from the root of the checkout.
+To use Snow in another Wicked Engine checkout, copy `Samples/Snow` into it. This version was tested with [commit `c7cb0dd6762f`](https://github.com/turanszkij/WickedEngine/commit/c7cb0dd6762f50cda8112c5c856a563734394e76). The [sample's CMake project](CMakeLists.txt) uses the repository's `WickedEngine` target. For a manual Linux build, run these commands from the root of the checkout. To build with SDL3, add `-DWICKED_USE_SDL3=ON` to the first command.
 
 ```sh
 cmake -S Samples/Snow -B build/snow -G Ninja -DCMAKE_BUILD_TYPE=Release
@@ -173,9 +209,9 @@ cmake --build build/snow --target Snow --parallel 4
 
 ### Build and driver compatibility
 
-* **glTF importer.** The editor's importer loads the ball, hiker and spruces. In the revision above, `tinygltf::FsCallbacks` leaves its `user_data` pointer uninitialised. CMake generates a private copy of the importer in `build/snow` with `callbacks{}` at the two affected sites. The source in `Editor` stays unchanged.
+* **glTF importer.** The editor's importer loads the ball, hiker and spruces. In the revision above, `tinygltf::FsCallbacks` leaves its `user_data` pointer uninitialised. CMake generates a private copy of the importer in the build directory with `callbacks{}` at the two affected sites. The source in `Editor` stays unchanged.
 * **Linux, Vulkan and NVIDIA 620.85.02.** On an RTX 5060 Ti, the NVIDIA compiler aborted while creating the pipeline for `raytraceCS_rtapi`. A standalone Vulkan test reproduced the abort with the same SPIR-V module. Pipeline creation succeeded on an RTX 3060 Ti with the same driver. Wicked prepares this path tracing pipeline at startup, even though Snow uses `RenderPath3D` exclusively. On that driver version, when ray tracing is available and shaders compile at runtime, [prepareShaderCache](Renderer.cpp) substitutes a [no-op kernel](shaders/rasterOnly.hlsl) for that one entry in the sample's private `shaders/spirv/snow-raster/` cache. This disables path tracing in that configuration of the sample. Snow's own passes, Wicked's mesh deformation and Vulkan resource management run as usual. Builds with embedded shaders skip this workaround.
-* **Shader snapshots.** Each build uses a copy of the shaders identified by a hash of their contents. An existing executable keeps its matching data layout while you work on the next version. Run `run.sh` after editing C++ or HLSL to update the build. The development option `-DSNOW_LIVE_SHADERS=ON` disables this safeguard.
+* **Shader snapshots.** Each build uses a copy of the shaders identified by a hash of their contents. An existing executable keeps its matching data layout while you work on the next version. Rebuild the `Snow` target after editing C++ or HLSL. The development option `-DSNOW_LIVE_SHADERS=ON` reads files directly from the source tree on both platforms.
 
 ### Credits
 

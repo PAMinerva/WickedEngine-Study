@@ -108,13 +108,13 @@ void Simulation::shed(Bough& limb, float delay, float strength, const Vec* conta
         float above = p.y - ground.height(p);
         if (above < .07f)
             continue;
-        float near = contact ? 1 - smooth(.21f, 1.39f, length(p - *contact)) : 0;
+        float proximity = contact ? 1 - smooth(.21f, 1.39f, length(p - *contact)) : 0;
         float r = tip.width * std::clamp(sqrtf(limb.span), .50f, 1.71f) * sqrtf(load);
         float amount = sat(r * 10.f) * (.58f + .42f * strength);
-        int count = int((contact ? 24.f + near * 113.f : 14.f) * amount + local());
-        float start = delay + (contact ? .092f * (1 - near) : .064f * tip.snow.x);
-        Vec impulse = radial * (local.range(.13f, .64f) + .72f * near);
-        float cloud = .135f + near * .064f;
+        int count = int((contact ? 24.f + proximity * 113.f : 14.f) * amount + local());
+        float start = delay + (contact ? .092f * (1 - proximity) : .064f * tip.snow.x);
+        Vec impulse = radial * (local.range(.13f, .64f) + .72f * proximity);
+        float cloud = .135f + proximity * .064f;
         for (int i = 0; i < count && particles.size() < maxParticles; ++i)
         {
             float u = local();
@@ -122,17 +122,17 @@ void Simulation::shed(Bough& limb, float delay, float strength, const Vec* conta
             bool fine = type == 2;
             float size;
             if (fine)
-                size = local.range(.101f, .285f) * (1 + near * .32f);
+                size = local.range(.101f, .285f) * (1 + proximity * .32f);
             else if (type == 1)
-                size = std::min(.056f, r * local.range(.17f, .81f) * (1 + .11f * near));
+                size = std::min(.056f, r * local.range(.17f, .81f) * (1 + .11f * proximity));
             else
-                size = local.range(.0019f, .009f + near * .0035f);
-            Vec pos = mix(p, basis.world(tip.middle), local() * (.94f - near * .49f));
+                size = local.range(.0019f, .009f + proximity * .0035f);
+            Vec pos = mix(p, basis.world(tip.middle), local() * (.94f - proximity * .49f));
             pos = pos + dir(local() * tau) * (r * local());
             pos.y += (local() - .56f) * r;
             Vec v = impulse + dir(local() * tau) * local.range(.09f, fine ? .87f : 1.54f);
             if (type == 1)
-                v = v + radial * near * (.58f + .28f * (1 - u));
+                v = v + radial * proximity * (.58f + .28f * (1 - u));
             v.y = fine ? local.range(-1.33f, .21f) : local.range(-1.68f, .23f);
             float lag = start + local.range(.0f, .096f) + (fine ? .035f : 0.f);
             float life = (fine ? .52f : .91f) + sqrtf(above) * (fine ? .48f : .68f) + local() * .41f;

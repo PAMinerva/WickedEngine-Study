@@ -1,5 +1,9 @@
 #ifndef SNOW_COMMON
 #define SNOW_COMMON
+// Wicked's DX12 backend reads the root signature from each compiled shader.
+#if defined(__hlsl_dx_compiler) && !defined(__spirv__)
+#include "globals.hlsli"
+#endif
 #include "SnowCommon.h"
 
 static const float PI_S = 3.14159265359;

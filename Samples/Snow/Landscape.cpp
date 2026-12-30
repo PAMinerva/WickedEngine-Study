@@ -251,10 +251,10 @@ static void outerSpruce(Mesh& m, const char* file)
     }
 }
 
-static void distant(Mesh& closer, Mesh& far, const Ground& g)
+static void distant(Mesh& closer, Mesh& farTrees, const Ground& g)
 {
     outerSpruce(closer, SNOW_ASSETS "Spruce.glb");
-    outerSpruce(far, SNOW_ASSETS "SpruceFar.glb");
+    outerSpruce(farTrees, SNOW_ASSETS "SpruceFar.glb");
     // Young trees flank the opening without masking the solar disc. They
     // sit beyond the interactive snowfield and pick up the outer shadow map.
     Random valley{10431};
@@ -271,7 +271,7 @@ static void distant(Mesh& closer, Mesh& far, const Ground& g)
             size = std::min(size, .056f * r - p.y + .25f);
         if (size < 1.53f)
             continue;
-        auto& mesh = r < 27 ? closer : far;
+        auto& mesh = r < 27 ? closer : farTrees;
         mesh.instances.push_back({pack(p, valley() * tau),
                                   {size, valley.range(.75f, 1.15f), valley.range(.61f, 1.03f), 0},
                                   {valley.range(-.051f, .051f), valley.range(-.059f, .059f), valley(), 0}});
@@ -286,7 +286,7 @@ static void distant(Mesh& closer, Mesh& far, const Ground& g)
         p.y = g.height(p) - .16f;
         float top = valley.range(-.43f, 2.23f) + .29f * std::abs(offset);
         float size = std::clamp(top - p.y, 1.24f, 8.44f);
-        auto& mesh = r < 27.f ? closer : far;
+        auto& mesh = r < 27.f ? closer : farTrees;
         mesh.instances.push_back({pack(p, valley() * tau),
                                   {size, valley.range(.61f, .91f), valley.range(.48f, .84f), 0},
                                   {-.018f, .0f, valley(), 0}});
@@ -307,7 +307,7 @@ static void distant(Mesh& closer, Mesh& far, const Ground& g)
         if (std::abs(p.x) < 10 && p.z > 0)
             size *= .45f;
         p.y = g.height(p) - .42f;
-        auto& mesh = r < 29.f ? closer : far;
+        auto& mesh = r < 29.f ? closer : farTrees;
         mesh.instances.push_back({pack(p, rnd() * tau),
                                   {size, rnd.range(.65f, 1.08f), rnd.range(.52f, 1.17f), 0},
                                   {rnd.range(-.055f, .055f), rnd.range(-.055f, .055f), rnd(), 0}});

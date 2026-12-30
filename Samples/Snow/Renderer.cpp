@@ -59,6 +59,10 @@ static bool shader(Shader& output, ShaderStage stage, const char* file, const ch
     input.entrypoint = entry;
     input.include_directories = {SNOW_SHADERS, SNOW_ENGINE_SOURCES "shaders/", SNOW_ENGINE_SOURCES};
     input.shadersourcefilename = SNOW_SHADERS + std::string(file) + ".hlsl";
+    // Wicked stores shader dependencies relative to the cache directory.
+    wi::helper::MakePathAbsolute(input.shadersourcefilename);
+    for (auto& dir : input.include_directories)
+        wi::helper::MakePathAbsolute(dir);
     wi::shadercompiler::CompilerOutput code;
     wi::shadercompiler::Compile(input, code);
     if (!code.error_message.empty())

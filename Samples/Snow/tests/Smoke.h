@@ -96,7 +96,7 @@ struct Smoke
     {
         bool valid = true;
         double peak[2] = {};
-        double simultaneous = 0, behind = 0, ahead = 0, far = 0;
+        double simultaneous = 0, behind = 0, ahead = 0, outside = 0;
         double exchanged = 0, imbalance = 0;
     } transport;
 
@@ -169,7 +169,7 @@ struct Smoke
         const Vec forward = dir(path.walker.yaw);
         const float pitch = FIELD_SIZE / n;
         const double litres = pitch * pitch * 1000;
-        double moving[2] = {}, net = 0, far = 0, ahead = 0, behind = 0;
+        double moving[2] = {}, net = 0, outside = 0, ahead = 0, behind = 0;
         for (int j = 0; j < n; ++j)
             for (int i = 0; i < n; ++i)
             {
@@ -197,7 +197,7 @@ struct Smoke
                 int leg = lateral > 0 ? 1 : 0;
                 float along = dot(p - path.walker.feet[leg], forward);
                 if (std::abs(lateral) > .43f)
-                    far += amount;
+                    outside += amount;
                 else if (along < -.16f)
                     behind += amount;
                 else if (along > .28f)
@@ -211,19 +211,19 @@ struct Smoke
         transport.simultaneous = std::max(transport.simultaneous, std::min(moving[0], moving[1]) * litres);
         transport.ahead = std::max(transport.ahead, ahead * litres);
         transport.behind = std::max(transport.behind, behind * litres);
-        transport.far = std::max(transport.far, far * litres);
+        transport.outside = std::max(transport.outside, outside * litres);
         if (path.frames != 798)
             return;
         printf("Snow: %.3f / %.3f L moving laterally, %.4f L together, %.4f L behind, %.4f L ahead, %.4f L far, "
                "%.5f L drift, %.3f L exchanged\n",
                transport.peak[0], transport.peak[1], transport.simultaneous, transport.behind, transport.ahead,
-               transport.far, transport.imbalance, transport.exchanged);
+               transport.outside, transport.imbalance, transport.exchanged);
         expect(transport.valid, "bounded snow mass and velocity");
         expect(std::min(transport.peak[0], transport.peak[1]) > .01, "both shins displace powder");
         expect(transport.simultaneous < .005, "no continuous push on both sides");
         expect(transport.behind < .005, "loose snow stops behind the passing boot");
         expect(transport.ahead < .005, "no bow wave ahead of the shins");
-        expect(transport.far < .005, "distant snow stays still");
+        expect(transport.outside < .005, "distant snow stays still");
         expect(transport.exchanged > .01 && transport.imbalance < transport.exchanged * .01,
                "transport conserves the local volume");
     }
@@ -256,7 +256,7 @@ struct Smoke
             memcpy(&bits, data.data() + index * 8, sizeof(bits));
             return wi::math::f16tof32(bits);
         };
-        float peak = 0, far = 0, change = 0, uneven = 0;
+        float peak = 0, outerRelief = 0, change = 0, uneven = 0;
         float upperWidth = 0, lowerWidth = 0;
         float lifted = 0, attached = 0;
         size_t active = 0, k = 0;
@@ -284,7 +284,7 @@ struct Smoke
                 peak = std::max(peak, relief);
                 active += relief > .001f;
                 if (std::abs(i * pitch) > .43f)
-                    far = std::max(far, relief);
+                    outerRelief = std::max(outerRelief, relief);
                 // Across the central 20 cm, a boot impression is fine.
                 // A blade of unbroken snow between the boots is not.
                 if (std::abs(i * pitch) < .10f)
@@ -331,10 +331,11 @@ struct Smoke
         }
         if (first)
         {
-            printf("Snow: %.2f mm relief, %.2f mm far, %.2f mm across the floor\n", peak * 1000, far * 1000, uneven * 1000);
+            printf("Snow: %.2f mm relief, %.2f mm far, %.2f mm across the floor\n", peak * 1000, outerRelief * 1000,
+                   uneven * 1000);
             expect(path.sim.nativeOnly ? peak == 0 : (active > 32 && peak < .052f), "local and bounded crust relief");
             expect(path.sim.nativeOnly || uneven < .145f, "a continuous floor between the boots");
-            expect(far < .001f, "no distant ridge around the track");
+            expect(outerRelief < .001f, "no distant ridge around the track");
             if (!path.sim.nativeOnly)
             {
                 upperWidth /= 2 * rows + 1;

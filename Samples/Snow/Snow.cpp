@@ -548,9 +548,9 @@ void SnowPath::moveCamera(float dt)
     camera->Up = {0, 1, 0};
     camera->fov = view.fov;
     camera->UpdateCamera();
-    float near = smooth(1.55f, .46f, view.distance);
-    view.focus = mix(std::clamp(length(sim.pos - eye), 1.75f, 5.1f), view.distance, near);
-    view.aperture = mix(.00669f, .0057f, near);
+    float closeUp = smooth(1.55f, .46f, view.distance);
+    view.focus = mix(std::clamp(length(sim.pos - eye), 1.75f, 5.1f), view.distance, closeUp);
+    view.aperture = mix(.00669f, .0057f, closeUp);
     if (walker.active)
     {
         view.aperture = .0036f;

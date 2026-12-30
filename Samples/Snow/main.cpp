@@ -166,6 +166,13 @@ static LRESULT CALLBACK events(HWND window, UINT message, WPARAM wp, LPARAM lp)
     }
     if (message == WM_SIZE && wp != SIZE_MINIMIZED && windowApp && windowApp->swapChain.IsValid())
         windowApp->SetWindow(window);
+    if (message == WM_DPICHANGED)
+    {
+        const auto& rect = *reinterpret_cast<const RECT*>(lp);
+        SetWindowPos(window, nullptr, rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top,
+                     SWP_NOZORDER | SWP_NOACTIVATE);
+        return 0;
+    }
     if (message == WM_INPUT)
         wi::input::rawinput::ParseMessage((void*)lp);
     return DefWindowProcW(window, message, wp, lp);
@@ -214,7 +221,7 @@ Capture and testing
   --sequence prefix      Write numbered PNG frames
   --raw file             Write headerless RGBA8 frames
   --first N --stride N   Set the first frame and interval for --sequence and --raw
-  --smoke                Run the SDL interaction tests
+  --smoke                Run the interaction tests (SDL builds only)
   -h, --help             Show this help and exit
 
 Press O for a guided walk, M to change snow type and H for a boot close-up.
@@ -224,12 +231,25 @@ F1 opens the controls and effects panel. Esc closes the panel, tour or demo.)");
     }
     wi::arguments::Parse(argc, argv);
     Options options = parse(argc, argv);
+#if !defined(SDL2) && !defined(SDL3)
+    if (options.smoke)
+    {
+        fputs("--smoke requires SDL. To test rendering, try --frames 90 --capture Snow.png\n", stderr);
+        return 4;
+    }
+#endif
     auto closeFile = [](FILE* file) { fclose(file); };
     std::unique_ptr<FILE, decltype(closeFile)> raw(nullptr, closeFile);
     wi::vector<uint8_t> pixels;
     if (!options.raw.empty())
     {
+#ifdef _MSC_VER
+        FILE* file = nullptr;
+        fopen_s(&file, options.raw.c_str(), "wb");
+        raw.reset(file);
+#else
         raw.reset(fopen(options.raw.c_str(), "wb"));
+#endif
         if (!raw)
         {
             perror(options.raw.c_str());
@@ -244,12 +264,14 @@ F1 opens the controls and effects panel. Esc closes the panel, tour or demo.)");
         options.capture = std::filesystem::absolute(options.capture).string();
     if (!options.sequence.empty())
         options.sequence = std::filesystem::absolute(options.sequence).string();
-    std::filesystem::current_path(dir);
+    std::filesystem::current_path(std::filesystem::u8path(dir));
     wi::backlog::SetLogFile(dir + "Snow.log");
     wi::renderer::SetShaderSourcePath(SNOW_ENGINE_SOURCES "shaders/");
     if (!wi::renderer::GetShaderDumpCount())
         wi::renderer::SetShaderPath(dir + "shaders/");
+#if defined(SDL2) || defined(SDL3)
     constexpr const char* title = "Snow 4.7  /  Wicked Engine";
+#endif
 #ifdef SDL2
     auto system = sdl2::make_sdlsystem(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_EVENTS | SDL_INIT_GAMECONTROLLER);
     auto window =
@@ -290,7 +312,10 @@ F1 opens the controls and effects panel. Esc closes the panel, tour or demo.)");
     app.SetWindow(window.get());
 #else
     if (!window)
+    {
+        fprintf(stderr, "Could not create the Snow window (Win32 error %lu)\n", GetLastError());
         return 1;
+    }
     windowApp = &app;
     if (!options.hidden)
         ShowWindow(window, SW_SHOWDEFAULT);
@@ -348,6 +373,8 @@ F1 opens the controls and effects panel. Esc closes the panel, tour or demo.)");
             TranslateMessage(&msg);
             DispatchMessage(&msg);
         }
+        // Keep fixed-length captures running even with a hidden window.
+        app.is_window_active = options.frames > 0 || GetForegroundWindow() == window;
 #endif
         if (done)
             break;
