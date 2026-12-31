@@ -22,7 +22,7 @@ void Simulation::crumble(Vec p, Vec impulse, float r, int state)
     fragments.push_back({p, r, impulse, seed, crust() * tau, 0, embed, float(state), {}, {}});
     if (shoulder)
         fragments.back().bond = {0, r, seed, 0};
-    if ((state != CLOD_LIP && state != CLOD_SHOULDER) || r < .034f || deep() < .3f)
+    if ((state != CLOD_LIP && state != CLOD_SHOULDER) || r < (shoulder ? .029f : .034f) || deep() < .3f)
         return;
 
     // A thick slab sometimes splits along the lip. Give the small lobes
@@ -32,7 +32,7 @@ void Simulation::crumble(Vec p, Vec impulse, float r, int state)
     Vec tangent = cross({0, 1, 0}, impulse);
     float side = crack() < .5f ? -1.f : 1.f;
     float retained = 1;
-    int chips = int(state == CLOD_SHOULDER ? crack.range(.51f, 2.55f) : crack.range(.70f, 2.93f));
+    int chips = int(state == CLOD_SHOULDER ? crack.range(.85f, 2.86f) : crack.range(.70f, 2.93f));
     for (int j = 0; j < chips && fragments.size() < CLOD_CAPACITY; ++j)
     {
         float fraction = j ? crack.range(.38f, .52f) : crack.range(.49f, .69f);
@@ -57,6 +57,31 @@ void Simulation::crumble(Vec p, Vec impulse, float r, int state)
         retained -= fraction * fraction * fraction;
     }
     fragments[primary].radius *= std::cbrt(retained);
+}
+
+// A planted boot turning into the bank can break a few crumbs even
+// after the body stops. Sample its actual travel, independently of the
+// stride RNG. The GPU rejects candidates with no failing support.
+void Simulation::scuff(Vec a, Vec b, int leg)
+{
+    float travel = length(flat(b - a));
+    if (nativeOnly || layers[POWDER] < .01f || travel < .00004f || travel > .87f || ground.height(b) - b.y < .06f)
+        return;
+    Vec axis = flat(b - a) / travel;
+    Vec side = cross({0, 1, 0}, axis);
+    float& next = nextScuff[leg];
+    while (next <= travel && fragments.size() < CLOD_CAPACITY)
+    {
+        Vec at = mix(a, b, next / travel);
+        next += grit.range(.011f, .026f);
+        float angle = grit.range(-1.04f, 1.04f);
+        Vec normal = axis * cosf(angle) + side * sinf(angle);
+        float radius = grit.range(.014f, .030f);
+        Vec inward = normal * -1.f;
+        inward.y = 1; // require an active collapse within reach of this boot
+        fragments.push_back({at + normal * .112f, radius, inward, grit(), grit() * tau, 0, 0, float(CLOD_RAVEL), {}, {}});
+    }
+    next = std::max(0.f, next - travel);
 }
 
 void Simulation::bootDebris(Vec at, float yaw, float strength, float depth, bool left)
@@ -281,6 +306,7 @@ void Renderer::moveFragments(CommandList cmd, const Simulation& sim) const
     d->Barrier(GPUBarrier::Buffer(&chunks, before, ResourceState::UNORDERED_ACCESS), cmd);
     d->BindComputeShader(&simulateFragments, cmd);
     d->BindDynamicConstantBuffer(sim.strokes, 4, cmd);
+    d->BindResource(&yielding, 7, cmd);
     d->BindUAV(&chunks, 0, cmd);
     d->Dispatch((fragmentCount + 63) / 64, 1, 1, cmd);
     d->Barrier(GPUBarrier::Buffer(&chunks, ResourceState::UNORDERED_ACCESS, ResourceState::SHADER_RESOURCE), cmd);

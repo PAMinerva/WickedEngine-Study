@@ -246,6 +246,7 @@ Sprite glintVS(uint id : SV_VertexID, uint k : SV_InstanceID)
     if (edge < .001)
         return hidden();
     float3 pos = float3(p.x, crustHeight(p) + .0035, p.y);
+    pos.xz += ledge(p).xy;
     float4 cp = project(pos);
     if (cp.w < .046 || any(abs(cp.xy) > cp.w * 1.1))
         return hidden();
@@ -296,6 +297,7 @@ Plate iceVS(uint id : SV_VertexID, uint k : SV_InstanceID)
     float3 r = rand3(seed);
     float2 p = (cell + rand2(seed + 987)) * .00115;
     float3 centre = float3(p.x, crustHeight(p) + .00045, p.y);
+    centre.xz += ledge(p).xy;
     float3 base = surfaceNormal(p, .005);
     float3 n = normalize(base * lerp(.066, 1.3, random01(seed + 64)) + float3(r.x - .5, .04, r.z - .5) * 2.65);
     float3 x = normalize(cross(n, float3(0, 0, 1))), z = cross(x, n);

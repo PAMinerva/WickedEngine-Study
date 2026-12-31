@@ -55,7 +55,7 @@ void SnowPath::footprint(Vec p)
         if (follow && sim.deep() > .03f)
         {
             Vec centre = sim.sole(at) + Vec(0, .073f, 0);
-            sim.plow(lastCentre, centre, .254f);
+            sim.plow(lastCentre, centre, Simulation::strideRadius);
             lastCentre = centre;
         }
         if (i < steps)
@@ -255,7 +255,7 @@ void SnowPath::trail()
         {
             Vec centre = sim.sole(p) + Vec(0, .073f, 0);
             if (i)
-                sim.plow(previous, centre, .254f);
+                sim.plow(previous, centre, Simulation::strideRadius);
             previous = centre;
         }
         sim.foot(p + right * (i % 2 == 0 ? -.103f : .103f),

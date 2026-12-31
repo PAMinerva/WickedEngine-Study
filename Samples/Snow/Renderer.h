@@ -59,7 +59,7 @@ struct Renderer
     Shader press, settle, crumbleSurface, illuminate, scatter, coat, advect, deposit, flow, divergence, pressure, project;
     // mem[0] persists between frames. mem[1] holds the contact pass,
     // then the visible crust after settlement.
-    Texture fine, wide, mem[2], light, bounce, spruceDepth, forestDepth;
+    Texture fine, wide, mem[2], yielding, light, bounce, spruceDepth, forestDepth;
     Texture air[2], div, trails, potential[2], coating[2];
     int coatIndex = 0;
     Texture clouds, composite, glow[3], display, titleShade;

@@ -116,7 +116,7 @@ float3 hollowLight(float3 pos, float3 n, float3 fineN, float3 bounceNormal, uint
                + cavityLight.SampleLevel(linearClamp, uv + tap.yx, 0)
                + cavityLight.SampleLevel(linearClamp, uv - tap.yx, 0)) * .17;
     float3 window = normalize(float3(transfer.z * 3., 1., transfer.w * 3.));
-    float windowCos = saturate(dot(bounceNormal, window));
+    float windowCos = saturate(dot(normalize(lerp(bounceNormal, n, .7)), window));
     // Incoming light at the top of a trench spreads across the cut.
     // Reduce the directional component when the caster covers the mouth.
     float3 mouth = float3(p.x, max(pos.y, untouched(p)), p.y);
@@ -126,61 +126,58 @@ float3 hollowLight(float3 pos, float3 n, float3 fineN, float3 bounceNormal, uint
     float3 bank = surfaceNormal(p, .035);
     float slope = 1. - saturate(lerp(bank.y, n.y, .23));
     float aperture = smoothstep(.12, .75, skyView);
-    float sky = transfer.x * (.588 + .18 * skyView + .378 * windowCos);
-    sky += (.11 + .16 * slope) * (1. - skyLight.a) * (.57 + .43 * aperture);
-    sky *= 1. - skyLight.a * .427 * (1. - skyView);
-    // When the mouth is under the trees, use the same sky as on the
-    // undisturbed bank. The transport integral accounts for occluded sky
-    // and real sunlit facets on the opposite wall even in mixed shade.
-    // Resolve the shape of the opening at bank scale. The broad sky
-    // gradient gives the shoulder a soft crest in diffuse light too.
-    float valley = (1. - meanSky) * smoothstep(.019, .27, depth);
-    float sheltered = transfer.x * (.78 + .163 * meanSky + .143 * windowCos - .075 * valley);
-    sky = lerp(sheltered, sky, entry);
-    float incoming = .362 * transfer.y / (1. + transfer.y * 7.);
-    float scatter = .075 + .24 * slope * (.38 + .62 * aperture);
-    float rim = min(.187, sun().y) * scatter * entry * (.61 + .39 * exp(-4.3 * depth));
-    float3 tint = lerp(float3(.87, .97, 1.08), float3(.69, .94, 1.29), smoothstep(.015, .225, depth));
-    float3 wash = sunColor() * tint * (incoming + rim * transfer.x);
+    // The projected sky term already includes light returned by
+    // neighbouring snow. Opening the cut to the sun must not increase
+    // this sky contribution a second time.
+    float broad = lerp(slope, powder.y, .80 * powder.x);
+    float sheltered = 1. - meanSky;
+    float valley = smoothstep(.018, .32, depth);
+    float sky = transfer.x * (.861 + .087 * meanSky + .069 * windowCos);
+    sky *= 1. - (.096 * valley + .092 * skyLight.a) * sheltered;
+
+    // Only the visible sunlit faces supply reflected sunlight. A thin
+    // crest can also transmit light near the opening. Bound the return
+    // relative to the local skylight, especially at a low sun angle.
+    float sunHeight = saturate(sun().y);
+    float rim = .022 * broad * aperture * entry * exp(-depth * 17.) * min(.4, sunHeight);
+    float incoming = .245 * transfer.y * lerp(.5, 1., available) + rim;
+    float3 bounce = sunColor() * float3(.68, .87, 1.03) * incoming;
+    float energy = lum(bounce) / max(.0001, lum(ambient()));
+    float limit = .059 + .176 * smoothstep(.08, .55, sunHeight) + .13 * skyLight.a;
+    float3 wash = lerp(bounce, ambient() * energy, .59) * (limit / (limit + energy));
     float surface = dot(fineN - n, window);
     // A friable ledge shades the little pocket immediately below.
     // Centre-surround sky visibility measures the contact scale.
     float crease = clamp(skyView - meanSky, -.21, .22);
     float crown = clamp(n.y - bank.y, -.54, .55);
-    float reliefLight = 1. + .63 * crease + (.116 + .062 * loose) * crown;
-    reliefLight += (.17 + .034 * skyLight.a) * surface * loose;
-    float3 localLight = (ambient() * sky + wash) * reliefLight;
+    float reliefLight = 1. + .41 * crease + (.083 + .034 * loose) * crown;
+    reliefLight += (.098 + .022 * skyLight.a) * surface * loose;
+    float3 scattered = ambient() * sky + wash;
     if (powder.x == 0.)
-        return localLight;
+        return scattered * reliefLight;
 
-    // In a deep cut the diffuse component has scattered several
-    // times. Most of it follows the broad wall. Only a small fraction
-    // still carries the orientation of a single chip or crease.
-    float broad = lerp(powder.y, slope, .2);
-    float mouthLight = 1. - smoothstep(.11, .46, depth);
-    float fill = transfer.x * (1.14 + .151 * meanSky + .093 * windowCos + .15 * broad);
-    fill *= 1. - skyLight.a * (.59 - .35 * meanSky);
-    fill = lerp(transfer.x * (.83 + .226 * meanSky + .132 * windowCos - .059 * valley), fill, entry);
-    float softSun = .23 * transfer.y / (1. + 11. * transfer.y);
-    softSun += min(.187, sun().y) * (.042 + .105 * broad + .114 * mouthLight) * (.23 * clearing + .60 * entry);
-    float3 scattered = ambient() * fill + sunColor() * lerp(tint, .93, .6) * softSun;
-    float softRelief = 1. + .365 * crease + .104 * crown + (.141 + .04 * skyLight.a) * surface * loose;
+    // Deep powder scatters light over a broader patch than the exposed
+    // crust. Preserve the same illumination through the transition.
+    float softRelief = 1. + .251 * crease + .068 * crown + (.052 + .018 * skyLight.a) * surface * loose;
     // At boot depth the sky is a narrow strip. Small ridges face
     // different parts of that strip even when both walls are in shade.
     float valleyFloor = smoothstep(.23, .373, depth) * (1. - .81 * broad);
     float3 slot = normalize(window + float3(.42, 0., .51) + .30 * sun());
     float local = dot(n - bank, slot);
-    float contour = .81 * crease + .37 * local + .10 * crown;
+    // The top of a broken shelf faces the opening. Its underside only
+    // sees the opposite wall. Keep that small change in indirect light.
+    float shelf = smoothstep(.018, .078, depth) * smoothstep(.28, .18, depth) * broad;
+    softRelief *= 1. + shelf * clamp(.21 * (n.y - bank.y), -.145, .134);
+    float contour = .57 * crease + .195 * local + .073 * crown;
     softRelief *= 1. + valleyFloor * clamp(contour, -.23, .28);
-    return lerp(localLight, scattered * softRelief, powder.x);
+    return scattered * lerp(reliefLight, softRelief, powder.x);
 }
 
 // The packed floor, loose material, and airborne fragments share a single
 // snow BRDF. Only the local frame and the visibility above the bank differ.
 float4 snowMaterial(float3 pos, float3 n, uint2 pixel, float3 grainPosition,
-                    float exposed, float seated, float radius)
+                    float exposed, float seated, float radius, float2 p)
 {
-    float2 p = pos.xz;
     float3 toEye = eye() - pos;
     float d = length(toEye);
     float3 v = toEye / d;
@@ -284,7 +281,8 @@ float4 snowMaterial(float3 pos, float3 n, uint2 pixel, float3 grainPosition,
         float facetShade = dot(grainN - n, scatterAxis);
         float crumbled = clinging(memory) * smoothstep(13., 5., d) * (.58 + .42 * loose) * (1. - .53 * exposed);
         crumbled *= memory.a * (.38 + .62 * incline);
-        pores += crumbled * (.206 * clamp(facetShade, -.23, .46) + group * .095 * (tuft.w + .58 * fleck.w - .13));
+        pores += crumbled * ((.19 - .075 * powder.x) * clamp(facetShade, -.23, .46)
+                              + group * .065 * (tuft.w + .58 * fleck.w - .13));
         float3 shell = .57 * scan - .21 * flakes.xyz - .19 * mul(grains.xyz, axis) * coverage;
 
         float breach = loose * (.36 + .64 * incline) * coverage * (.19 + .81 * smoothstep(-.24, .33, section));
@@ -295,9 +293,9 @@ float4 snowMaterial(float3 pos, float3 n, uint2 pixel, float3 grainPosition,
         bump = lerp(bump, shell, disturbed);
         micrograin = lerp(micrograin, stars.w, disturbed);
         shadeGrain = lerp(shadeGrain, .58 + .23 * grains.w * coverage + .19 * dust.w * resolved, disturbed);
-        pores += (.34 + .66 * loose) * (.026 * flakes.w + .092 * grains.w * coverage) * (1. - .31 * powder.x);
+        pores += (.34 + .66 * loose) * (.019 * flakes.w + .096 * grains.w * coverage) * (1. - .31 * powder.x);
         pores += (1. - .68 * powder.x) * breach * (.105 * (ledge - .22) - .015 * edge);
-        pores += (1. + .077 * powder.x) * resolved * (.136 * dust.w + .116 * stars.w);
+        pores += (1. + .077 * powder.x) * resolved * (.144 * dust.w + .128 * stars.w);
         float3 facet = normalize(n - .83 * dust.xyz + .45 * mul(grains.xyz, axis));
         float catchLight = saturate(dot(facet, normalize(v + float3(0, 1, 0))));
         sparkle = smoothstep(.962, 1., catchLight) * smoothstep(.03, .59, stars.w + .34 * dust.w);
@@ -364,19 +362,22 @@ float4 snowMaterial(float3 pos, float3 n, uint2 pixel, float3 grainPosition,
     indirect *= .889 + (.18 + .19 * broken * trees) * saturate(dot(bounceNormal, l) * .82 + .36);
     indirect += ambient() * .114 * ao * saturate(1 - v.y) * saturate(fineN.y);
     indirect += sunColor() * (.005 * trees) * (1 - saturate(fineN.y));
-    // Multiply scattered sky and warm light reflected from the lip
-    // lift the blue floor. The direct shadow still follows the actual cut.
-    // On the rolled edge, light returned by nearby snow softens the
-    // horizon. Blend continuously into the same sky on the open surface.
-    float softBank = max(cut, max(opened, exposed)) * soft * (1. - trees);
-    float bankSky = .524 + .325 * edges.b + .205 * saturate(bounceNormal.y);
+    // Snow turned up along the lip sees a similar sky to the uncut
+    // surface. Keep changes in the local horizon and boot shadows.
+    float softBank = max(cut, max(opened, exposed)) * soft;
     float3 shoulderN = normalize(lerp(bounceNormal, n, .66));
-    bankSky += .231 * dot(shoulderN.xz, l.xz) + .36 * (cache.b - edges.b);
-    // In the penumbra keep the sky close to the unbroken powder.
-    indirect = lerp(indirect, ambient() * bankSky * contactVisibility, softBank * sss * .79);
-    float cavity = smoothstep(.013, .174, -memory.r);
-    float enclosure = saturate(.59 * cavity + .39 * face) * trees;
-    indirect += enclosure * (ambient() * (.34 - .19 * occlusion) + sunColor() * (.009 * trees) * sss);
+    float bankSky = .796 + .122 * edges.b + .092 * saturate(shoulderN.y);
+    bankSky += .165 * dot(shoulderN.xz, l.xz) + .32 * (cache.b - edges.b);
+    // In full shade the diffuse sky at the edge should be continuous
+    // with the sky entering the cavity. Keep the small contact shadows,
+    // but do not paint the sun onto a wall behind an opaque tree.
+    float beam = shade * saturate(lerp(cache.r, edges.r, .69));
+    float shelter = 1. - smoothstep(.022, .58, beam);
+    float diffuseBank = .849 + .090 * edges.b + .032 * saturate(shoulderN.y)
+                      + .022 * dot(shoulderN.xz, l.xz) + .103 * (cache.b - edges.b);
+    bankSky = lerp(bankSky, diffuseBank, shelter);
+    float bankWeight = max(softBank, smoothstep(.025, .48, memory.a) * soft * shelter);
+    indirect = lerp(indirect, ambient() * bankSky * contactVisibility, bankWeight * sss * (.88 + .10 * shelter));
     // The local horizon already accounts for the bank hiding the sky.
     // Apply boot and ball contact separately, so a black sole never acts
     // like a bright reflector. Filter over a short diffusion length.
@@ -386,6 +387,11 @@ float4 snowMaterial(float3 pos, float3 n, uint2 pixel, float3 grainPosition,
     {
         float3 received = hollowLight(pos, n, fineN, bounceNormal, pixel, cache.b, edges.b, max(0., -memory.r),
                                       trench, loose, powder);
+        // Indirect light wraps around small grains. In the absence of a
+        // beam, lose energy gradually with the depth of the opening.
+        float depth = smoothstep(.0, .292, -memory.r);
+        float diffuseWall = .870 + .088 * edges.b - .109 * depth + .18 * (cache.b - edges.b) + .044 * saturate(shoulderN.y);
+        received = lerp(received, ambient() * diffuseWall, shelter * .43);
         indirect = lerp(indirect, received * contactVisibility, excavation * sss);
     }
     // A protruding piece sees the opening from above its supporting
@@ -396,7 +402,7 @@ float4 snowMaterial(float3 pos, float3 n, uint2 pixel, float3 grainPosition,
         float3 bank = surfaceNormal(p, .027);
         float3 skyDir = normalize(float3(.36 * l.x, 1., .36 * l.z));
         float projection = dot(n - bank, skyDir);
-        float roll = clamp(.43 * projection, -.34, .29);
+        float roll = clamp(.367 * projection, -.278, .247);
         indirect *= 1. + exposed * roll - .23 * exposed * (1. - exposed);
     }
     // A clump in flight receives light from the snow below as well
@@ -417,6 +423,8 @@ float4 snowMaterial(float3 pos, float3 n, uint2 pixel, float3 grainPosition,
     sheen += smoothstep(.59, .91, micrograin) * (.086 + .22 * toward) * saturate(fineN.y) * resolved;
     sheen *= 1. - .76 * face;
     float3 color = indirect + sunColor() * (irradiance * (1.05 + 1.18 * toward) + sheen * open * grain) * shade;
+    pitting = lerp(pitting, 1., .47 * shelter * disturbed * sss);
+    sparkle *= 1. - .55 * shelter * sss;
     color *= pitting * (1 - (.041 + .037 * (1. - soft)) * packing);
     color += ambient() * sparkle * layerAt(GLINTS, p) * contactVisibility * (2.24 - 2. * skyLight.a);
     float speed = weather.x * layer(STREAM);

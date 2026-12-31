@@ -200,7 +200,7 @@ int main(int argc, char** argv)
     {
         if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0)
         {
-            puts(R"(Snow 4.8  /  Wicked Engine
+            puts(R"(Snow 4.9.1  /  Wicked Engine
 Snow [options]
 
 Walking and interaction
@@ -286,7 +286,7 @@ F1 opens the controls and effects panel. Esc closes the panel, tour or demo.)");
     if (!wi::renderer::GetShaderDumpCount())
         wi::renderer::SetShaderPath(dir + "shaders/");
 #if defined(SDL2) || defined(SDL3)
-    constexpr const char* title = "Snow 4.8  /  Wicked Engine";
+    constexpr const char* title = "Snow 4.9.1  /  Wicked Engine";
 #endif
 #ifdef SDL2
     auto system = sdl2::make_sdlsystem(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_EVENTS | SDL_INIT_GAMECONTROLLER);
@@ -310,7 +310,7 @@ F1 opens the controls and effects panel. Esc closes the panel, tour or demo.)");
     RegisterClassExW(&wc);
     RECT client{0, 0, options.width, options.height};
     AdjustWindowRect(&client, WS_OVERLAPPEDWINDOW, FALSE);
-    auto window = CreateWindowExW(0, wc.lpszClassName, L"Snow 4.8  /  Wicked Engine", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT,
+    auto window = CreateWindowExW(0, wc.lpszClassName, L"Snow 4.9.1  /  Wicked Engine", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT,
                                   CW_USEDEFAULT, client.right - client.left, client.bottom - client.top, nullptr,
                                   nullptr, wc.hInstance, nullptr);
 #endif

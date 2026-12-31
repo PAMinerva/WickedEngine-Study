@@ -200,6 +200,7 @@ struct Simulation
     float deep() const { return smooth(.20f, .57f, profile().thickness) * float(!nativeOnly) * layers[DEFORM]; }
 
     static constexpr float radius = .30f;
+    static constexpr float strideRadius = .211f;
     static constexpr float limit = FIELD_SIZE * .5f - .65f;
     static constexpr size_t maxParticles = 32000;
     float time = 0, travelled = 0, fresh = 0, bury = 0, powderTime = 0;
@@ -223,10 +224,12 @@ struct Simulation
     std::array<bool, LAYER_COUNT> enabled;
     Light light = presets[0], target = presets[0];
     int preset = 0;
-    static constexpr uint32_t particleSeed = 7821, crustSeed = 29453;
-    Random rnd{particleSeed}, crust{crustSeed};
-    float nextSlice = 0, nextShove = 0;
+    static constexpr uint32_t particleSeed = 7821, crustSeed = 29453, gritSeed = crustSeed ^ 0x857cbda1u;
+    static constexpr float firstScuff = .014f;
+    Random rnd{particleSeed}, crust{crustSeed}, grit{gritSeed};
+    float nextSlice = 0, nextShove = 0, nextScuff[2]{firstScuff, firstScuff};
     std::vector<SnowClod> fragments;
+    void scuff(Vec a, Vec b, int leg);
     void crumble(Vec p, Vec impulse, float radius, int state);
     void bootDebris(Vec at, float yaw, float strength, float depth, bool left);
     void rollDebris(Vec from, Vec to, float radius, float depth);
@@ -247,7 +250,7 @@ struct Simulation
     float sinkDepth(Vec p, float pressure = 1) const;
     Vec sole(Vec p, float pressure = 1) const;
     XMFLOAT2 soleSlope(Vec centre, float yaw) const;
-    void plow(Vec start, Vec end, float radius, bool shin = false);
+    float plow(Vec start, Vec end, float radius, bool shin = false);
     void release(Vec p, float yaw, bool left, float speed);
     Simulation();
     void clear(bool repeatable = false);

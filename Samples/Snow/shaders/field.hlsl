@@ -41,7 +41,7 @@ float sole(float2 q)
 // A leg stamp encodes -(3 + radius). The wider sweep between the
 // shins compacts the floor and lifts the outer margins of the cut.
 static const float shinLimit = .15;
-static const float legPadding = .176;
+static const float apronLimit = .448;
 
 // A patch breaks along its own edge. Its centre determines when the
 // moving contact reaches all its grains. The kernel is round in world space.
@@ -76,23 +76,77 @@ float liftPatches(float2 p, float2 ab, float2 start, float travel, float cohesio
     return lifted;
 }
 
+// A broken piece of the bank initially hangs above its final compacted
+// height. Only the cell under pressure can lose support. No timer or
+// velocity is copied from a neighbour, even on a steep face.
+[[vk::image_format("r32ui")]] RWTexture2D<uint> yielding : register(u1);
+
+float supportedFill(float2 p, float previous, float filled);
+
+float2 subside(float2 held, float2 p, float target, float excavated, float planting)
+{
+    // Exact integration of a critically damped fall. A fresh cut starts
+    // at rest. The two positive terms maintain y <= x, hence dx/dt <= 0.
+    // Adjacent grains on the same small fragment let go together. Use
+    // fixed material coordinates so a second stroke or a change of heading
+    // cannot rewind the fall or propagate it along the bank.
+    float fissure = noise(turn(p) * 13.4 + 17.12) + .41 * noise(p * 28.7);
+    float piece = smoothstep(-.26, .24, fissure);
+    float t = dt() * lerp(22., 37., piece);
+    held = float2(held.x + t * held.y, held.y) * exp(-t);
+    if (excavated > .00004 && walker.w > .5 && mantle.z > .03)
+    {
+        float2 delta = p - walker.xz;
+        float reach = length(delta);
+        float front = smoothstep(.032, .23, dot(delta, wading.xy));
+        float wall = smoothstep(.095, .180, reach) * smoothstep(.398, .291, reach);
+        float crust = 1. - bankSlip(p);
+        float block = smoothstep(-.53, .42, noise(turn(p) * 7.1 + 8.7) + .38 * noise(p * 14.));
+        float support = .69 + .18 * block + .13 * crust;
+        float fraction = wall * support * smoothstep(.04, .63, mantle.z);
+        float loss = excavated * fraction * (.91 + .09 * front);
+        // On the last step a trailing boot can still be on its way
+        // home when its sole is stamped. Keep the unoccupied part of
+        // that imprint until the toe sweeps through it.
+        float slack = (.078 + .061 * smoothstep(-.27, -.10, target)) * smoothstep(-.448, -.272, target);
+        // A toe turning in the snow packs the bed immediately. Higher
+        // along the face a thicker layer can lose support and crumble.
+        if (mantle.w <= .25)
+            slack = min(slack, .021 + .011 * block + .061 * smoothstep(-.32, -.066, target));
+        loss = min(loss, max(0., slack - held.x));
+        loss = max(loss, min(planting, excavated) * smoothstep(.1, .73, mantle.z));
+        held += loss * float2(1. + .5 * t, 1.) * exp(-.5 * t);
+    }
+    if (held.x < .0004)
+        return 0.;
+    float h = supportedFill(p, target, target + held.x);
+    return held * saturate((h - target) / held.x);
+}
+
 [numthreads(8,8,1)]
 void pressCS(uint2 cell : SV_DispatchThreadID)
 {
     float2 p = ((float2(cell) + .5) * field.y - .5) * FIELD_SIZE;
     if (stampInfo.z > .5)
     {
+        yielding[cell] = 0;
         result[cell] = float4(nativeHeight(p), 0, 0, 0);
         return;
     }
     float4 mem = focus.w > .5 ? 0 : tracks[cell];
-    float base = untouched(p), h = base + mem.r;
+    uint bits = focus.w > .5 ? 0u : yielding[cell];
+    float2 held = f16tof32(uint2(bits & 65535u, bits >> 16));
+    float settled = mem.r - held.x;
+    float base = untouched(p), h = base + settled;
+    float excavated = 0., planting = 0.;
+    bool brushing = false;
     for (uint i = 0; i < uint(stampInfo.x); ++i)
     {
         Stamp s = shapes[i];
         float radius = s.a.w;
         float rLeg = max(.0, -radius - 3.);
-        float reach = radius < -2.5 ? rLeg + legPadding : (radius < 0 ? .349 : radius * 2.67);
+        float legReach = rLeg > shinLimit ? apronLimit : rLeg + .176;
+        float reach = radius < -2.5 ? legReach : (radius < 0 ? .349 : radius * 2.67);
         float2 endpoint = radius < 0 && radius > -2.5 ? s.a.xz : s.b.xz;
         if (any(abs(p - (s.a.xz + endpoint) * .5) > abs(s.a.xz - endpoint) * .5 + reach))
             continue;
@@ -119,7 +173,7 @@ void pressCS(uint2 cell : SV_DispatchThreadID)
             float shelf = noise(turn(p) * 3.2 + 4.7);
             float failure = .88 * shelf + .59 * noise(p * 4.64 + 16.) + .38 * block;
             float loose = smoothstep(-.55, .81, failure);
-            float shear = smoothstep(shinLimit, .252, rLeg);
+            float shear = smoothstep(shinLimit, .211, rLeg);
             float mouth = rLeg + .018 * shelf + .021 * block + .008 * (facet - .5) + .008 * chip;
             mouth += (.005 + .071 * shear) * (1.31 * loose - .82);
             mouth = min(mouth, rLeg + .049);
@@ -133,8 +187,8 @@ void pressCS(uint2 cell : SV_DispatchThreadID)
                 float bend = noise(p * 1.95 + 6.7) + .42 * shelf;
                 float shape = noise(turn(p) * 4.2 + 219.) + .48 * noise(p * 11.1);
                 lobe = smoothstep(-.4, .45, shape + .12 * block);
-                float run = min(.161, .035 + .327 * rise) + .091 * bend + .115 * (loose - .46);
-                float opening = clamp(rLeg + run + .008 * block - .028 * lobe, .301, .412);
+                float run = min(.130, .031 + .269 * rise) + .073 * bend + .091 * (loose - .46);
+                float opening = clamp(rLeg + run + .008 * block - .026 * lobe, .257, .343);
                 mouth = lerp(mouth, opening + .008 * block + .004 * chip, release);
             }
             float edge = r - mouth;
@@ -153,7 +207,7 @@ void pressCS(uint2 cell : SV_DispatchThreadID)
                     float floorY = centre.y - .024 + .035 * underfoot + .014 * block + .006 * chip;
                     float bowl = lerp(floorY, base + .026, u);
                     bowl += (.032 + .061 * lobe) * smoothstep(.714, .998, u);
-                    float keep = centre.y + .006 + .61 * smoothstep(.073, .332, r);
+                    float keep = centre.y + .006 + .61 * smoothstep(.066, .302, r);
                     keep += .028 * underfoot + .010 * block + .004 * chip;
                     float join = max(.035 - abs(keep - bowl), 0.);
                     cut = min(bowl, keep) - join * join / .14;
@@ -201,23 +255,52 @@ void pressCS(uint2 cell : SV_DispatchThreadID)
                 }
                 if (cut < h)
                 {
+                    excavated += h - cut;
                     h = cut;
                     float bond = (.44 + .16 * facet + .21 * clear) * (1. - .86 * friableWall);
                     mem.g = max(mem.g, bond);
                     mem.b = max(mem.b * .59, .24 + .42 * (1 - clear));
                 }
             }
-            if (rLeg > shinLimit && r < .429 && h > base - .12 && rise > .07 && travel2 > 1e-9)
+            // The toe and heel project beyond the calf. During a turn
+            // on the spot the outer strip loses support before the sole
+            // actually reaches it. Only a moving, planted boot stamps it.
+            if (rLeg <= shinLimit && mantle.w <= .25 && walker.w == 1. && r < .232)
+            {
+                brushing = true;
+                float2 offset = p - s.b.xz;
+                float2 q = float2(dot(offset, float2(wading.y, -wading.x)), dot(offset, wading.xy));
+                float edge = sole(q);
+                float span = clamp(.047 + .016 * block + .009 * facet + .008 * chip, .029, .065);
+                float rim = smoothstep(-.023, span, edge);
+                float cut = lerp(s.b.y + .026, base + .018, rim);
+                float loss = max(0., h - cut) * smoothstep(.10, .33, base - s.b.y);
+                h -= loss;
+                excavated += loss;
+                mem.b = max(mem.b, saturate(loss * 9.));
+            }
+            if (rLeg > shinLimit && r < apronLimit && h > base - .12 && rise > .07 && travel2 > 1e-9)
             {
                 float travel = sqrt(travel2);
-                float load = saturate(s.b.w / (.066 * travel)) * liftPatches(p, ab, s.a.xz, travel, cohesion);
+                float load = saturate(s.b.w / (.066 * travel)) * smoothstep(.07, .19, rise);
+                // A thin apron and a broken cap share a pressure footprint.
+                // Integrate over this part of the stride only. The apron
+                // rises in place with the edge and never travels outwards.
+                float along = dot(p - s.a.xz, ab) / travel;
+                float2 pulse = smoothstep(-.054, .063, float2(along, along - travel) - .037);
+                float toe = min(apronLimit, mouth + .130 + .037 * lobe + .022 * shelf);
+                float grade = smoothstep(toe, mouth - .013, r);
+                float breakUp = smoothstep(-.47, .12, noise(turn(p) * 2.82 + 5.3) + .52 * shelf);
+                float pad = (.0094 + .009 * lobe + .004 * shelf) * (pulse.x - pulse.y);
+                float patches = liftPatches(p, ab, s.a.xz, travel, cohesion);
                 float3 crust = float3(p.x, base, p.y);
                 float grains = tufts(crust).w + .61 * aggregates(crust * 22.35 + 10.77).w;
-                float bank = (.096 + .126 * lobe + .184 * grains + .021 * chip) * smoothstep(.424, .316, r);
+                float cap = (.012 + .020 * lobe + .033 * grains + .005 * chip) * patches;
+                float limit = (.015 + .008 * lobe + .005 * grains + .006 * cohesion) * grade;
                 float available = smoothstep(-.120, -.036, h - base) * saturate(1. - .32 * mem.g);
-                float limit = .066 + .031 * lobe + .018 * grains + .024 * cohesion;
-                float pile = max(0., limit - max(0., h - base)) * (1. - exp(-bank * load / limit)) * available;
-                pile *= smoothstep(.07, .19, rise) * smoothstep(.117, .011, edge);
+                float push = (pad + cap * smoothstep(.135, -.021, edge)) * load * grade * (.58 + .61 * breakUp);
+                float pile = max(0., limit - max(0., h - base)) * (1. - exp(-push / max(.0001, limit)));
+                pile *= available;
                 h += pile;
                 mem.b += pile * 30.;
             }
@@ -246,6 +329,20 @@ void pressCS(uint2 cell : SV_DispatchThreadID)
             float clumps = smoothstep(.012, .74, chip + .45 * noise(p * 18. + 13.));
             floorY += fresh * .014 * clumps * smoothstep(-.064, -.008, edge);
             float vertical = smoothstep(.002, -.012, edge);
+            float before = h;
+            // Deep snow also fails around the edges of a boot. Let the
+            // loose sides of the footprint meet the sloping bank instead
+            // of leaving a narrow blade between the sole and the wall.
+            if (walker.w > .5 && mantle.z > .09 && edge > -.017 && edge < .115)
+            {
+                float toe = smoothstep(.034, .16, q.y);
+                float width = .064 + .018 * toe + .016 * block + .009 * facet + .007 * chip;
+                float rim = smoothstep(-.018, clamp(width, .044, .115), edge);
+                float cut = lerp(floorY + .007, base + .009, rim);
+                float give = max(0., h - cut) * smoothstep(.09, .66, mantle.z);
+                h -= give;
+                mem.b = max(mem.b, saturate(give * 6.));
+            }
             if (edge < .003)
             {
                 if (nativePush < 0)
@@ -255,6 +352,9 @@ void pressCS(uint2 cell : SV_DispatchThreadID)
                 mem.g = max(mem.g, vertical * saturate(.88 + .21 * firm));
                 mem.b *= 1. - .86 * vertical;
             }
+            excavated += before - h;
+            if (mantle.w <= .25 && distance(s.a.xz, walker.xz) < .206)
+                planting += before - h;
             if (edge > -.004 && edge < .17)
             {
                 float front = smoothstep(.017, .16, q.y);
@@ -306,11 +406,39 @@ void pressCS(uint2 cell : SV_DispatchThreadID)
             }
         }
     }
+    // A fin caught between two close, weight-bearing boots cannot
+    // support a tall overhang. Its shoulders fall once, only while the
+    // sole is moving. Leave a low, irregular saddle between the toes.
+    if (brushing)
+    {
+        float2 spread = walkFeet.zw - walkFeet.xy;
+        float2 local = p - (walkFeet.xy + walkFeet.zw) * .5 - wading.xy * .036;
+        float lateral = abs(dot(local, float2(wading.y, -wading.x)));
+        float along = abs(dot(local, wading.xy));
+        float weak = smoothstep(.334, .251, length(spread)) * smoothstep(.16, .39, mantle.z);
+        float centre = smoothstep(.133, .049, lateral);
+        float reach = .197 + .017 * noise(turn(p) * 9.6 + 8.3);
+        float bridge = weak * centre * smoothstep(reach, .095, along);
+        float depth = max(0., base - max(bootCover.z, bootCover.w));
+        float loss = max(0., h - base - .018 + .69 * depth * bridge) * smoothstep(.0, .13, bridge);
+        excavated += loss;
+        h -= loss;
+        mem.b = max(mem.b, saturate(loss * 8.));
+    }
     // Only a real change releases the bed. The swept bounding rectangle
     // can still cover it long after the foot has left this point.
-    if (abs(h - base - mem.r) > .000012)
+    float target = clamp(h - base, -.55, .19);
+    if (abs(target - settled) > .000012)
         mem.a = 1;
-    mem.r = clamp(h - base, -.55, .19);
+    if (bits != 0u || excavated > .00004)
+    {
+        held = subside(held, p, target, min(excavated, settled - target), planting);
+        uint2 packed = f32tof16(held);
+        yielding[cell] = packed.x | (packed.y << 16);
+    }
+    else if (focus.w > .5)
+        yielding[cell] = 0;
+    mem.r = target + held.x;
     mem.b = saturate(mem.b);
     result[cell] = roundedBed(mem);
 }
@@ -356,7 +484,7 @@ void mobiliseCS(uint2 cell : SV_DispatchThreadID)
                     float2 side = float2(axis.y, -axis.x);
                     float lateral = dot(p - s.a.xz, side);
                     float along = dot(p - s.a.xz, axis);
-                    float width = smoothstep(.255, .309, abs(lateral)) * smoothstep(.387, .33, abs(lateral));
+                    float width = smoothstep(.201, .247, abs(lateral)) * smoothstep(.342, .289, abs(lateral));
                     float front = smoothstep(-.09, -.035, along) * smoothstep(.19, .093, along - travel);
                     thrust += side * (sign(lateral) * width * front * saturate(s.b.w / (.086 * travel)));
                 }
@@ -377,6 +505,13 @@ void mobiliseCS(uint2 cell : SV_DispatchThreadID)
             }
             float weight = foot ? s.b.y * .006 : s.b.w;
             float strength = foot ? .32 : s.a.w > 0 ? .42 + .18 * mantle.z : .72;
+            // The broad shoulder is compressed in place. Only the inner
+            // strip reached by a passing boot can slide across the bed.
+            if (s.a.w < 0 && walker.w > .5 && mantle.z > .03)
+            {
+                float across = dot(p - walker.xz, float2(wading.y, -wading.x));
+                strength *= smoothstep(.342, .289, abs(across));
+            }
             float2 axis = ab / max(.002, length(ab));
             float2 outwards = radial / max(.001, length(radial));
             impulse += weight * strength * (outwards + .19 * axis);
@@ -394,7 +529,10 @@ void mobiliseCS(uint2 cell : SV_DispatchThreadID)
             v += float2(-v.y, v.x) * (.49 * noise(p * 5.34 + 9.6));
             v *= (1.59 + 1.23 * slip) * (1. - mantle.y);
             v *= min(1., bedMotion.w / max(.001, length(v)));
-            float portion = (.27 + .24 * slip) * strength + shear * (.24 + .22 * slip);
+            // Shear dislodges a larger share of the thinner lip. Keep
+            // the same momentum limit and arrest distance.
+            float portion = (.27 + .24 * slip) * strength + shear * (.40 + .32 * slip);
+            portion = min(portion, .94);
             float released = fresh * portion * (1. - .69 * bed.g);
             flow.yz = (flow.yz * flow.x + v * released) / max(.000001, flow.x + released);
             flow.x += released;
@@ -709,9 +847,14 @@ void crumbleCS(uint2 cell : SV_DispatchThreadID)
             // A thin fin is unsupported if both opposite neighbours
             // are lower. Round it down without planing a whole slope.
             float4 close = bedNeighbours(uv, .026);
-            float support = min(max(close.x, close.y), max(close.z, close.w));
-            float tip = max(0., bed.r - support - .009);
-            collapse -= rounding * min(.057, tip) * .91;
+            // Use the mean of each opposed pair. Picking just the higher
+            // neighbour can cut a notch through the centre of a thin fin
+            // and leave a spike on either side of it.
+            float support = .5 * min(close.x + close.y, close.z + close.w);
+            float tip = max(0., mark.r - support - .007);
+            float fragile = smoothstep(.023, .087, tip);
+            bed.r = lerp(bed.r, mark.r, .84 * fragile);
+            collapse -= rounding * min(.064, tip * .68);
             float tuft = tufts(q).w;
             float fleck = aggregates(q * 22.35 + 10.77).w;
             float wall = clinging(mark) * (1. - .73 * top) * cut * group * (.039 * tuft + .024 * fleck);
@@ -723,6 +866,8 @@ void crumbleCS(uint2 cell : SV_DispatchThreadID)
             float lip = (.032 * plate + .072 * tuft + .045 * fleck - .001) * (.44 + .56 * group);
             lip *= 1. - smoothstep(.003, .026, tip);
             lip *= 1. - .60 * smoothstep(.021, .055, mark.r);
+            // The very top crumbles instead of forming a second raised rim.
+            lip *= 1. - (.76 - .40 * group) * smoothstep(.082, .156, depth) * smoothstep(-.075, .0, mark.r);
             // Broken grains are trapped between compressed steps. Sample the
             // untouched layer so their centres don't slide with a boot or
             // with the slow infill. They do not feed back into the next step.
@@ -738,7 +883,7 @@ void crumbleCS(uint2 cell : SV_DispatchThreadID)
                 fines = (.061 * chunk + .045 * coarseGrain + .008 * pulp) * (.22 + .78 * gather);
                 fines -= .004;
             }
-            float shell = wall + ridge * lip + floorMask * fines;
+            float shell = (wall + ridge * lip) * (1. - .84 * fragile) + floorMask * fines;
             float delta = bed.r - mark.r + grain * (collapse + shell);
             // Smoothly bound the surface correction to five centimetres.
             bed.r = mark.r + delta * rsqrt(1. + 400. * delta * delta);

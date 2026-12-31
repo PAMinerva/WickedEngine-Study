@@ -16,7 +16,7 @@ float coreScale(SnowClod c)
     // a small, soft centre remains after the surrounding powder falls.
     float size = c.radius - .009 * c.seed;
     bool hinged = c.state == CLOD_ATTACHED || c.state == CLOD_LIFTING;
-    float threshold = hinged ? .013 : .0186;
+    float threshold = hinged || c.bond.y < 0. ? .013 : .0186;
     if (size <= threshold)
         return 0.;
     float intact = smoothstep(threshold, .029, size);
@@ -91,7 +91,7 @@ float supportHeight(SnowClod c)
     if (c.state == CLOD_LIFTING)
     {
         float settled = (penetration - c.radius * .081) / max(.38, n.y);
-        penetration = lerp(settled, penetration - min(c.bond.y * 1.05, c.radius * 1.88), rise);
+        penetration = lerp(settled, penetration - min(c.bond.y * .20, c.radius * .40), rise);
         if (c.bond.x != 0.)
         {
             // Recover the common support without reading a neighbour that
@@ -152,7 +152,7 @@ bool seatShoulder(inout SnowClod c)
     float2 tangent = float2(inward.y, -inward.x);
     float2 p = c.pos.xz - stepIn * 12.;
     float split = frac(c.bond.z * 13.41);
-    float depth = .025 + .118 * split * split;
+    float depth = .012 + .074 * split * split;
     float2 crest = p;
     float high = 0.;
     float previous = .02;
@@ -170,7 +170,7 @@ bool seatShoulder(inout SnowClod c)
             // A firm flake rotates up. Weaker folds stay wedged in
             // the broken face. Limit overhangs to the local contact.
             float fold = frac(7.37 * c.bond.z);
-            float blend = smoothstep(.05, .86, fold) * smoothstep(.005, .020, high);
+            float blend = smoothstep(.05, .86, fold) * smoothstep(.003, .013, high);
             float2 tip = crest - inward * min(.018, c.bond.y * .42 * fold);
             float2 span = tip - c.pos.xz;
             tip = c.pos.xz + span * min(1., .069 / max(.001, length(span)));
@@ -184,7 +184,7 @@ bool seatShoulder(inout SnowClod c)
             inward = normalize(lerp(inward, slope, .82 * saturate(dot(slope, inward))));
             tangent = float2(inward.y, -inward.x);
             c.seam.xy = tangent;
-            float2 stroke = -inward * (min(.037, .60 * c.bond.y) * freedom);
+            float2 stroke = -inward * (min(.014, .31 * c.bond.y) * freedom);
             if (c.bond.x != 0.)
             {
                 // Yield is local to this contact. Loading the free end over
@@ -202,7 +202,7 @@ bool seatShoulder(inout SnowClod c)
                 float drop = saturate(max(gap, bend));
                 float undercut = saturate((bed.r - memoryAt(end + inward * c.radius).r) / c.bond.y);
                 float stress = .34 * freedom + .42 * drop + .36 * undercut;
-                float strength = .30 + .39 * (1. - bankSlip(end)) + .18 * bed.g;
+                float strength = .32 + .41 * (1. - bankSlip(end)) + .18 * bed.g;
                 c.bond.w = smoothstep(-.05, .29, stress - strength);
                 c.pos.xz = end;
             }
@@ -219,6 +219,93 @@ bool seatShoulder(inout SnowClod c)
     c.bond = 0;
     c.embed = -.46;
     return false;
+}
+
+Texture2D<uint> releasing : register(t7);
+
+// Only material losing its support can shed a chip during a pivot.
+// Find the break in a small patch of the wall facing the moving boot.
+// Read the remaining drop, never a timer that could keep emitting.
+bool scuffedFace(inout float2 p, float2 inward)
+{
+    float2 tangent = float2(inward.y, -inward.x);
+    float best = .0015;
+    float2 site = p;
+    [loop] for (int j = -3; j <= 6; ++j)
+    {
+        [loop] for (int i = -4; i <= 4; ++i)
+        {
+            float2 q = p + .016 * (i * tangent - j * inward);
+            int2 cell = int2(clamp(nearUV(q) * field.x, 0., field.x - 1.));
+            float loss = f16tof32(releasing[cell] & 65535u);
+            // Prefer a grain still perched above the sole. A deeper
+            // pocket may be yielding faster but be hidden by the heel.
+            float level = tracks[cell].r;
+            float perch = smoothstep(-.23, -.025, level);
+            float score = loss * (.31 + .87 * perch) / (1. + .069 * (i * i + j * j));
+            if (score > best && level > -.27)
+            {
+                best = score;
+                site = (float2(cell) + .5) * field.z - FIELD_SIZE * .5;
+            }
+        }
+    }
+    p = site;
+    return best > .0015;
+}
+
+// Find the upper edge on the displaced surface, including on a curved front.
+bool brokenFace(inout float2 p, float2 inward, float seed)
+{
+    float2 stepIn = inward * .012;
+    p -= stepIn * 9.;
+    float depth = .004 + .029 * square(frac(5.37 * seed));
+    float previous = .02;
+    [loop] for (int j = 0; j < 20; ++j)
+    {
+        float level = memoryAt(p).x;
+        if (level < -depth)
+        {
+            p -= stepIn * saturate((level + depth) / (level - previous));
+            return j > 0;
+        }
+        previous = level;
+        p += stepIn;
+    }
+    return false;
+}
+
+void shedChip(inout SnowClod c)
+{
+    float2 p = c.pos.xz;
+    float2 inward = c.velocity.xz;
+    bool found;
+    if (c.velocity.y > 0.)
+        found = scuffedFace(p, inward);
+    else
+        found = brokenFace(p, inward, c.seed);
+    if (!found)
+    {
+        c.radius = 0.;
+        return;
+    }
+    float3 slope = surfaceNormal(p, max(.022, c.radius));
+    float2 dir = normalize(inward + slope.xz * .65);
+    float2 across = float2(dir.y, -dir.x);
+    // Most chips roll down the cut. A few catch on a shallow shelf
+    // on the outer side, where they sink into the fresh bank.
+    float split = frac(13.71 * c.seed);
+    float catchment = c.velocity.y < 0. ? smoothstep(.12, .78, split) : 0.;
+    p -= dir * ((c.radius + .021) * catchment);
+    c.pos.xz = p + dir * (.14 * c.radius);
+    c.pos.y = height(p) + c.radius * (.16 + .14 * catchment);
+    c.embed = .17 - .35 * c.seed + .12 * catchment;
+    c.bond.y = -c.radius;
+    c.state = CLOD_FALLING;
+    c.velocity.xz = dir * (.084 + .45 * square(frac(17.2 * c.seed)))
+                  + across * ((frac(9.33 * c.seed) - .5) * .52);
+    c.velocity.xz -= dir * (.39 * catchment);
+    c.velocity.y = -.36 - .63 * c.seed;
 }
 
 void disturb(inout SnowClod c)
@@ -259,6 +346,14 @@ void disturb(inout SnowClod c)
         }
         if (length(gap) > r + c.radius * (r < .18 ? .68 : 1.13))
             continue;
+        // A collapsing grain under a passing leg packs into the cut.
+        // Do not kick it back up as the next part of the shin arrives.
+        if (c.bond.y < 0. && s.a.w < 0.)
+        {
+            if (length(gap) < r * .82)
+                c.radius = 0;
+            continue;
+        }
         if (energy < .05 || length(gap) < r * (.54 + .25 * c.seed))
         {
             c.radius = 0;
@@ -327,6 +422,8 @@ void simulateCS(uint k : SV_DispatchThreadID)
         }
         c.pos.y = supportHeight(c);
     }
+    else if (c.state == CLOD_RAVEL)
+        shedChip(c);
     else if (c.state == CLOD_EJECTED)
         c.state = CLOD_FALLING;
     else if (stampInfo.x > .5)
@@ -346,7 +443,8 @@ void simulateCS(uint k : SV_DispatchThreadID)
         float floorY = supportHeight(c);
         if (floorY < c.pos.y - max(.025, c.radius) && stampInfo.x > .5)
         {
-            c.bond = 0;
+            if (c.bond.y >= 0.)
+                c.bond = 0;
             c.state = CLOD_FALLING;
         }
         else
@@ -370,7 +468,21 @@ void simulateCS(uint k : SV_DispatchThreadID)
             float incoming = max(0., -dot(c.velocity, n));
             float3 tangent = c.velocity + incoming * n;
             float hard = memoryAt(c.pos.xz).g;
-            if (incoming > 1.18)
+            if (c.bond.y < 0.)
+            {
+                // Inelastic contact with the steep face: slip down into
+                // the trough instead of bouncing off a sharp grain.
+                if (n.y > .34 + .41 * c.seed || c.bond.w > .074 || incoming > 1.68)
+                {
+                    c.state = CLOD_LANDED;
+                    c.velocity = 0.;
+                    break;
+                }
+                c.bond.w += h;
+                c.velocity = tangent * exp(-h * 13.5);
+                c.velocity.y = min(c.velocity.y, 0.);
+            }
+            else if (incoming > 1.18)
             {
                 c.velocity = tangent * .45 + n * incoming * (.149 + .11 * hard);
                 c.embed = min(c.embed, .05) - .041;
@@ -510,10 +622,13 @@ Piece clodVS(uint id : SV_VertexID, uint k : SV_InstanceID)
     float rounding = smoothstep(.08, 1.26, c.cover / c.radius);
     bool seated = c.state == CLOD_EMBEDDED || c.state == CLOD_LIFTING || depositing(c);
     // Crush the tips at contact. Accumulation softens the whole piece.
-    float crust = seated ? memoryAt(c.pos.xz).a : 0.;
+    float4 bed = seated ? memoryAt(c.pos.xz) : 0.;
+    float crust = bed.a;
     float block = seated ? smoothstep(.024, .053, r) * crust * (1. - rounding) : 0.;
     float slab = c.bond.y > 0. ? smoothstep(.009, .032, r) * (1. - rounding) : 0.;
     float soft = seated ? lerp(.33 + .17 * crust - .40 * max(block, .58 * slab), .84, rounding) : .84 * rounding;
+    if (c.bond.y < 0.)
+        soft = max(soft, .24 + .27 * c.seed);
     float3 shape = lerp(node.pos.xyz, normalize(node.pos.xyz) * .91, soft);
     o.local = shape;
     float3 outward = rotatePiece(shape, axis, spinAngle);
@@ -536,6 +651,10 @@ Piece clodVS(uint id : SV_VertexID, uint k : SV_InstanceID)
             normal = rotatePiece(normal, hinge, angle);
         }
         float3 bank = surfaceNormal(c.pos.xz, max(field.z, r));
+        // A plate at the lip bears on the shelf as well as the cut.
+        // Spread its foot across the shoulder even beside a steep wall.
+        float shelf = slab * smoothstep(-.075, .022, bed.r);
+        bank = normalize(lerp(bank, float3(0, 1, 0), .54 * shelf));
         // Soften the join with a skirt of crushed crystals around the foot
         // of the surviving core. Leave its broken silhouette above intact.
         float rise = dot(outward, bank);
@@ -549,7 +668,7 @@ Piece clodVS(uint id : SV_VertexID, uint k : SV_InstanceID)
         outward = outward * wide + bank * (rise * (tall - wide));
         normal = normalize(normal + bank * (dot(normal, bank) * (wide / tall - 1.)));
         float fill = smoothstep(.89, -.38, rise);
-        outward += (outward - bank * rise) * (lerp(.24, .45, saturate(1. - bank.y)) * fill);
+        outward += (outward - bank * (rise * tall)) * (lerp(.24, .42, saturate(1. - bank.y)) * fill);
         float seat = lerp(-.22, .065, banked) * (1. - rounding) * crust;
         outward += bank * (seat - .14 * fill - .154 * slab * banked);
         if (c.bond.y > 0.)
@@ -601,5 +720,5 @@ float4 clodPS(Piece i) : SV_Target
     float3 local = i.local * i.material.x + i.material.y * 8.;
     // Once a piece sticks, continue the bank's grain across its base.
     float seated = i.material.z;
-    return snowMaterial(pos, n, uint2(i.clip.xy), lerp(local, pos, seated), exposed, seated, i.material.x);
+    return snowMaterial(pos, n, uint2(i.clip.xy), lerp(local, pos, seated), exposed, seated, i.material.x, pos.xz);
 }

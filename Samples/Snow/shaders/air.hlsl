@@ -175,6 +175,38 @@ void flowCS(uint3 id : SV_DispatchThreadID)
         target = lerp(target, impulse * kick, saturate(jet / (jet + amount + .0001)));
         amount += jet * (.173 - .052 * mantle.z + .147 * landingBoost);
     }
+    // The leg parts the loose top layer well above the sole. The denser
+    // lobe follows the leading shin. Carry it forwards, then let the same
+    // air solver that handles impacts and wind disperse it in world space.
+    if (wading.z > .08 && maxAbs(p.xz - walker.xz) < .57 && above > -.036)
+    {
+        float2 right = float2(wading.y, -wading.x);
+        float2 across = p.xz - walker.xz;
+        float x = dot(across, right);
+        float z = dot(across, wading.xy);
+        float top = p.y - untouched(p.xz);
+        float drive = smoothstep(.08, .93, wading.z) + .57 * smoothstep(1., 2.52, wading.z);
+        float lead = wading.w;
+        float arc = z - .234 + 1.38 * square(x);
+        float heel = exp(-square((x - .183 * lead) / .112));
+        float jet = exp(-square((arc - .055 * abs(lead)) / .147) - square((top - .009) / .103));
+        jet *= smoothstep(.374, .151, abs(x)) * smoothstep(-.18, -.07, z);
+        jet *= (.21 + .94 * heel) * (.31 + .75 * abs(lead)) * (.56 + .75 * tuft);
+        // A short, lower wake leaves the heel as the other shin splits the
+        // bank. Both sources stop with fresh contact, even during a turn.
+        float trail = exp(-square((x + .124 * lead) / .123)
+                        - square((z + .142 + .046 * abs(lead)) / .119)
+                        - square((top + .029) / .122));
+        trail *= (.37 + .63 * abs(lead)) * (.44 + .90 * tuft);
+        float release = jet * drive * .334 * layer(POWDER);
+        float back = trail * drive * .235 * layer(POWDER);
+        float2 outward = wading.xy * (.45 + .30 * drive) + right * clamp(x * 4.45 + .35 * lead, -1.17, 1.17);
+        float3 sprayDir = float3(outward.x, .22 + .33 * drive + .34 * heel, outward.y);
+        float2 wake = -wading.xy * (.46 + .25 * drive) + right * clamp(x * 3.8, -.69, .69);
+        float3 drift = float3(wake.x, .51 + .49 * drive, wake.y);
+        target = (target * amount + sprayDir * release + drift * back) / (amount + release + back + .00001);
+        amount += release + back;
+    }
     // A few grains lift above freshly broken patches near the boot.
     if (bedMotion.x > 0. && abs(above - .046) < .166 && maxAbs(p.xz) < .5 * FIELD_SIZE)
     {

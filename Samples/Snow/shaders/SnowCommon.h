@@ -44,6 +44,7 @@ struct SnowParticle
 // New fragments start sheared from a lip, attached to a bank, or ejected.
 // Their shell joins the bed during the fold or at landing. The largest
 // retain a smaller cohesive core that can be dislodged by a later impact.
+#define CLOD_RAVEL -5 // loose chip looking for the fresh inner face
 #define CLOD_SHOULDER -4
 #define CLOD_LIP -3
 #define CLOD_BANK -2
@@ -57,11 +58,15 @@ struct SnowClod
 {
     float3 pos;
     float radius;
+    // Before release, CLOD_RAVEL uses XZ for the inward direction and Y
+    // for the break site (negative outer, zero inner, positive boot).
     float3 velocity;
     float seed;
     float roll, cover, embed, state;
     // Signed offset along the rim, original radius, shared seed, local failure.
     // The members of a slab can occupy opposite ends of the ring buffer.
+    // A loose chip instead stores its negative radius in Y and the
+    // elapsed sliding time in W.
     float4 bond;
     // Tangent in world XZ and distances to the two break faces (0 = uncut).
     float4 seam;
@@ -101,6 +106,7 @@ CBUFFER(SnowFrame, 3)
     float4 treeState[TREE_COUNT]; // coverage, time after impact, x, z
     float4 walker;         // position, 1 + jump height when active
     float4 walkFeet;
+    float4 wading;         // travel direction XZ, speed through fresh snow, leading leg (-1 left, +1 right)
     float4 bootSource[4];  // contact position and pressure
     float4 bootMotion[4];  // boot heading and age in seconds
     float4 mantle;         // available depth, resistance, deep wading, gait

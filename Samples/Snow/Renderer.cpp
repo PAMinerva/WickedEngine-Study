@@ -207,6 +207,7 @@ static void texture(Texture& target, const char* name, int w, int h, Format form
 
 bool Renderer::init(Simulation& sim)
 {
+    wi::backlog::post("Snow shader set " SNOW_SHADER_KEY);
     const Ground& ground = sim.ground;
     using wi::texturehelper::GradientFlags;
     titleShade =
@@ -289,6 +290,7 @@ bool Renderer::init(Simulation& sim)
     auto rgba = Format::R16G16B16A16_FLOAT;
     texture(mem[0], "Snow / displacement", resolution, resolution, rgba, storage);
     texture(mem[1], "Snow / contacts and surface", resolution, resolution, rgba, storage | BindFlag::RENDER_TARGET);
+    texture(yielding, "Snow / collapsing crust", resolution, resolution, Format::R32_UINT, storage);
     for (auto& t : mobile)
         texture(t, "Snow / moving powder", resolution / 2, resolution / 2, rgba, storage);
     for (auto& c : coating)
@@ -471,6 +473,9 @@ void Renderer::update(Simulation& s, const wi::scene::CameraComponent& cam, floa
     // relaxation, including when both wind and snowfall have stopped.
     const bool disturbed = s.count || s.landingCount || mobileSteps;
     changeTime = !s.fragments.empty() ? 2.32f : std::max(changeTime - dt, disturbed ? .16f : 0.f);
+    // A freshly cut slab can still be settling after lateral drift stops.
+    if (s.count && s.deep() > .03f)
+        changeTime = std::max(changeTime, .45f);
     fieldDirty = s.nativeOnly || shadowDirty || changeTime > 0 || frame.field.w > 0
                  || std::abs(lastDrifts - s.layers[DRIFTS]) > .001f || std::abs(lastDeform - s.layers[DEFORM]) > .001f;
     if (fieldDirty)
@@ -618,7 +623,10 @@ void Renderer::prepare(CommandList cmd, const Simulation& s, const GPUBuffer& of
         d->BindDynamicConstantBuffer(s.strokes, 4, cmd);
         d->Barrier(GPUBarrier::Buffer(&offsets, ResourceState::UNORDERED_ACCESS, ResourceState::SHADER_RESOURCE), cmd);
         d->BindResource(&offsets, 11, cmd);
+        d->Barrier(GPUBarrier::Image(&yielding, yielding.desc.layout, ResourceState::UNORDERED_ACCESS), cmd);
+        d->BindUAV(&yielding, 1, cmd);
         dispatch(cmd, press, mem[1]);
+        d->Barrier(GPUBarrier::Image(&yielding, ResourceState::UNORDERED_ACCESS, yielding.desc.layout), cmd);
         d->Barrier(GPUBarrier::Buffer(&offsets, ResourceState::SHADER_RESOURCE, ResourceState::UNORDERED_ACCESS), cmd);
         if (mobileSteps)
         {

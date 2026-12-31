@@ -46,6 +46,7 @@ struct Walker
     wi::ecs::Entity torso{}, head{}, thigh[2]{}, shin[2]{}, boot[2]{}, arm[2]{}, sleeve[2]{};
     bool active = false, grounded = true;
     float powder[2]{};
+    float powderFlux = 0; // speed through undisturbed powder, m/s
     Vec position{}, feet[2]{}, planted[2]{}, velocity{};
     float yaw = 0, phase = 0, speed = 0, above = 0, vertical = 0, gait = 0, landingAge = 1, clearance = 0;
     struct Reach

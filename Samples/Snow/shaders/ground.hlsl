@@ -5,6 +5,7 @@ struct SurfacePoint
     float4 clip : SV_Position;
     centroid float3 p : TEXCOORD0;
     centroid float2 finer : TEXCOORD1;
+    centroid float4 fold : TEXCOORD2;
 };
 
 SurfacePoint terrainVS(uint id : SV_VertexID)
@@ -20,13 +21,15 @@ SurfacePoint terrainVS(uint id : SV_VertexID)
     SurfacePoint o;
     o.finer = level == 0 ? 9 : (p / spacing - round(focus.xy / spacing)) / (across * .25);
     o.p = float3(p.x, crustHeight(p), p.y);
+    o.fold = ledge(p);
+    o.p.xz += o.fold.xy;
     o.clip = project(o.p);
     return o;
 }
 
 float4 terrainPS(SurfacePoint i) : SV_Target
 {
-    float2 p = i.p.xz;
+    float2 p = i.p.xz - i.fold.xy;
     float3 pos = i.p;
     float3 toEye = eye() - pos;
     float d = length(toEye);
@@ -36,5 +39,8 @@ float4 terrainPS(SurfacePoint i) : SV_Target
     float3 n = surfaceNormal(p, lerp(field.z * .73, .112, border));
     if (stampInfo.y > 0 && d < 1.38)
         n = normalize(lerp(n, crustNormal(p), smoothstep(1.37, .48, d) * .58));
-    return snowMaterial(pos, n, uint2(i.clip.xy), pos, 0., 1., 0.);
+    // Inverse transpose of the local shear. Keep the snow and its
+    // lighting cache in the original coordinates of the broken layer.
+    n.y -= dot(i.fold.zw, n.xz);
+    return snowMaterial(pos, normalize(n), uint2(i.clip.xy), float3(p.x, pos.y, p.y), 0., 1., 0., p);
 }

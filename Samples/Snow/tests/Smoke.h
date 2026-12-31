@@ -104,6 +104,8 @@ struct Smoke
     // ejected or re-kicked piece is no longer part of the folding bank.
     wi::vector<SnowClod> lastFolds;
     int folding = 0, rolledOut = 0, joints = 0;
+    int crumbling = 0, descending = 0;
+    Vec beforePivot{};
     float maxArc = 0, joinMotion = 0;
     int joined = 0, intact = 0, torn = 0;
     float onsetDrift = 0, heldDrift = 0, peeled = 0, maxSpan = 0;
@@ -165,11 +167,23 @@ struct Smoke
         for (size_t j = 0; j < lastFolds.size() && j < r.fragmentCount; ++j)
         {
             const SnowClod& a = lastFolds[j];
-            if (a.state != CLOD_LIFTING || a.radius <= 0)
+            bool falling = a.state == CLOD_FALLING && a.bond.y < 0;
+            if (a.radius <= 0 || (!falling && a.state != CLOD_LIFTING))
                 continue;
             SnowClod b;
             memcpy(&b, data.data() + j * sizeof(b), sizeof(b));
-            if (a.seed != b.seed || b.radius <= 0 || (b.state != CLOD_EMBEDDED && b.state != CLOD_LIFTING))
+            if (a.seed != b.seed || b.radius <= 0)
+                continue;
+            if (falling)
+            {
+                if (b.bond.y < 0)
+                {
+                    ++crumbling;
+                    descending += b.pos.y < a.pos.y - .001f;
+                }
+                continue;
+            }
+            if (b.state != CLOD_EMBEDDED && b.state != CLOD_LIFTING)
                 continue;
             Vec delta = flat(b.pos - a.pos);
             maxArc = std::max(maxArc, length(flat(a.velocity)));
@@ -191,12 +205,14 @@ struct Smoke
                rolledOut, folding, maxArc * 1000, joinMotion * 1000 / std::max(1, joints));
         printf("Snow: fracture samples %d joined, %d held, %d torn, max %.3f / %.3f / %.3f mm, span %.2f\n",
                joined, intact, torn, onsetDrift * 1000, heldDrift * 1000, peeled * 1000, maxSpan);
+        printf("Snow: %d / %d falling chip samples descend more than a millimetre\n", descending, crumbling);
+        expect(descending > 10 && descending > crumbling * .65f, "loose grains drop into the cut");
         expect(joined >= 3 && synchronous && onsetDrift < .0001f, "a new split rises as one piece");
         expect(maxSpan < 1.10f, "ends touch the slab during the initial lift");
         expect(intact && heldDrift < .0032f, "supported ends stay attached");
         expect(torn && peeled > .002f && peeled < .029f, "a weak end can peel back into the cut");
         expect(folding >= 12 && rolledOut > .45f * folding, "the hinge carries the slab outwards");
-        expect(maxArc > .008f && maxArc < .038f, "a rising piece stays within a few cm of its root");
+        expect(maxArc > .008f && maxArc < .015f, "a rising piece stays within 15 mm of its root");
         expect(joints >= 3 && joinMotion < joints * .003f, "the lateral fold comes to rest before embedding");
     }
 
@@ -244,7 +260,7 @@ struct Smoke
                 if (std::abs(dot(p - path.walker.position, forward)) > 1.f)
                     continue;
                 float lateral = dot(p - path.walker.position, side);
-                if (std::abs(lateral) < .24f)
+                if (std::abs(lateral) < Simulation::strideRadius)
                     continue;
                 int leg = lateral > 0 ? 1 : 0;
                 float along = dot(p - path.walker.feet[leg], forward);
@@ -280,6 +296,68 @@ struct Smoke
                "transport conserves the local volume");
     }
 
+    // The slack above each new cut decays in place. Check the two
+    // flanks separately, independently of the visible cloud of powder.
+    void checkCollapse(const SnowPath& path)
+    {
+        const auto& r = path.snow;
+        const int n = r.resolution;
+        wi::vector<uint8_t> data;
+        if (!wi::helper::saveTextureToMemory(r.yielding, data) || data.size() != size_t(n) * n * 4)
+        {
+            expect(false, "read the settling layer");
+            return;
+        }
+        Vec ahead = dir(path.walker.yaw);
+        Vec right{ahead.z, 0, -ahead.x};
+        float pitch = FIELD_SIZE / n;
+        float leftBank = 0, rightBank = 0, front = 0, distantDrop = 0, peak = 0;
+        bool monotone = true;
+        for (int j = 0; j < n; ++j)
+            for (int i = 0; i < n; ++i)
+            {
+                uint32_t bits;
+                memcpy(&bits, data.data() + 4 * (j * n + i), sizeof(bits));
+                if (!bits)
+                    continue;
+                float height = wi::math::f16tof32(uint16_t(bits));
+                float support = wi::math::f16tof32(uint16_t(bits >> 16));
+                monotone &= support >= 0 && support <= height && height <= .56f;
+                peak = std::max(peak, height);
+                Vec p{(i + .5f) * pitch - FIELD_SIZE * .5f, 0, (j + .5f) * pitch - FIELD_SIZE * .5f};
+                Vec delta = p - path.walker.position;
+                float x = dot(delta, right), z = dot(delta, ahead);
+                if (std::abs(x) > .43f || z < -.52f || z > .64f)
+                    distantDrop = std::max(distantDrop, height);
+                if (std::abs(z) < .085f && std::abs(x) > .16f && std::abs(x) < .32f)
+                    (x < 0 ? leftBank : rightBank) += height;
+                if (z > .13f && z < .36f && std::abs(x) < .16f)
+                    front += height;
+            }
+        const float litres = pitch * pitch * 1000;
+        printf("Snow: settling at %d, %.3f / %.3f / %.3f L left, right, ahead, %.2f mm max, %.2f mm far\n",
+               path.frames, leftBank * litres, rightBank * litres, front * litres, peak * 1000, distantDrop * 1000);
+        expect(monotone && distantDrop < .001f, "bounded local collapse without upward rebound");
+        if (path.sim.nativeOnly || path.frames == 891)
+            expect(peak == 0, "no pending collapse at rest or on the native mesh");
+        else if (path.frames == 798)
+        {
+            expect(std::min(leftBank, rightBank) * litres > .01f, "both banks yield at the step");
+            expect(front * litres > .02f, "the leading edge compresses in stages");
+        }
+        else if (path.frames == 819)
+        {
+            expect(peak > .0004f && peak < .035f && front > 0, "last step finishes settling just ahead of the boots");
+            expect(path.snow.frame.wading.z == 0, "the shin plume switches off during the stop");
+        }
+        else if (path.frames == 847)
+        {
+            float travel = length(flat(path.walker.position - beforePivot));
+            printf("Snow: brief turn, body travelled %.2f mm\n", 1000 * travel);
+            expect(travel > 0 && travel < .03f && peak > .001f, "a small change of stance can dislodge snow");
+        }
+    }
+
     // Compare the visible shell with the physical bed across one dry
     // step. Resample the same band after the walker has moved on.
     Vec bandCentre{}, bandDirection{};
@@ -310,7 +388,8 @@ struct Smoke
         };
         float peak = 0, outerRelief = 0, change = 0, uneven = 0;
         float upperWidth = 0, lowerWidth = 0;
-        float lifted = 0, attached = 0;
+        float lifted = 0, attached = 0, run = 0;
+        int banks = 0;
         size_t active = 0, k = 0;
         const int rows = int(.21f / pitch), columns = int(.75f / pitch);
         for (int j = -rows; j <= rows; ++j)
@@ -365,7 +444,8 @@ struct Smoke
                 {
                     for (int sign : {-1, 1})
                     {
-                        int edge = 0;
+                        int edge = 0, crest = 0;
+                        float top = 0;
                         for (int i = 1; i * pitch <= .43f; ++i)
                         {
                             float h = band[row + (columns + sign * i)];
@@ -373,9 +453,22 @@ struct Smoke
                                 edge = i;
                             if (h <= 0)
                                 continue;
+                            if (h > top)
+                            {
+                                top = h;
+                                crest = i;
+                            }
                             lifted += h;
                             if ((i - edge) * pitch <= .055f)
                                 attached += h;
+                        }
+                        if (top > .01f)
+                        {
+                            int end = crest;
+                            while (end < columns && band[row + (columns + sign * end)] > top * .15f)
+                                ++end;
+                            run += (end - crest) * pitch;
+                            ++banks;
                         }
                     }
                 }
@@ -397,6 +490,9 @@ struct Smoke
                 expect(upperWidth - lowerWidth > .15f, "the trench flares above the boot tracks");
                 const float litres = pitch * 1000.f / (2 * rows + 1);
                 printf("Snow: %.3f of %.3f L/m on the shoulders\n", attached * litres, lifted * litres);
+                printf("Snow: mean outer slope spans %.1f cm over %d sections\n",
+                       100 * run / std::max(1, banks), banks);
+                expect(banks && run > .055f * banks && run < .20f * banks, "a gradual, local outer bank");
                 expect(attached * litres > .30f, "a visible bank rises from the cut");
                 expect(attached > .55f * lifted, "displaced snow joins the wall instead of a separate strip");
             }
@@ -525,7 +621,9 @@ struct Smoke
                 test.snowType = legs ? DEEP : FRESH;
                 test.velocity = {0, 0, 1.3f};
                 test.crust = {29453};
+                float swept = 0;
                 auto pass = [&](float offset, bool backwards) {
+                    swept = 0;
                     int steps = 3 * rate;
                     test.fragments.clear();
                     auto point = [&](int i) {
@@ -537,16 +635,43 @@ struct Smoke
                     {
                         test.count = 0;
                         if (legs)
-                            test.plow(point(i), point(i + 1), .255f);
+                            swept += test.plow(point(i), point(i + 1), Simulation::strideRadius);
                         else
                             test.roll(point(i), point(i + 1), Simulation::radius);
                     }
                     return test.fragments.size();
                 };
                 size_t first = pass(0, false);
+                if (legs)
+                {
+                    // Count the original bank and the newly released grains
+                    // separately. A break can have two joined ends and one
+                    // to four loose pieces without increasing its volume.
+                    size_t loose = 0, roots = 0;
+                    float volume = 0, retained = 0;
+                    for (const auto& c : test.fragments)
+                    {
+                        loose += c.state == CLOD_RAVEL;
+                        volume += c.radius * c.radius * c.radius;
+                        if (c.state == CLOD_SHOULDER && c.bond.x == 0)
+                        {
+                            ++roots;
+                            retained += c.bond.y * c.bond.y * c.bond.y;
+                        }
+                    }
+                    expect(.41f * volume <= retained && retained <= .74f * volume, "bank and loose grains share the break");
+                    expect(roots > 12 && roots < 69 && first - loose < 120, "bounded initial fracture count");
+                    expect(loose >= roots && loose <= 4 * roots && first < 280, "loose grains per fracture");
+                }
+                else
+                    expect(first > 4 && first < 120, "bounded initial fracture count");
+                float fresh = swept;
                 size_t revisit = pass(0, true);
+                float retraced = swept;
                 size_t untouched = pass(.41f, false);
-                expect(first > 4 && first < 120, "bounded initial fracture count");
+                if (legs)
+                    expect(fresh > 3.f && retraced < .25f * fresh && swept > .65f * fresh,
+                           "shin spray follows fresh powder and fades on a retraced path");
                 expect(revisit * 3 < first && untouched > first / 2, "less discharge on a repeat pass");
                 if (previous)
                     expect(std::abs(int(first) - int(previous)) < 4, "distance-based fragment emission");
@@ -775,11 +900,18 @@ struct Smoke
         button(470, SDL_SCANCODE_M);
         button(503, SDL_SCANCODE_M);
         button(655, SDL_SCANCODE_F);
+        // The refill test is over. Cancel the remaining forced flurry
+        // before measuring the dry bank in the next test.
+        if (f == 730)
+            path.sim.fresh = 0;
         button(730, SDL_SCANCODE_TAB);
         button(732, SDL_SCANCODE_H);
         button(734, SDL_SCANCODE_M);
         button(735, SDL_SCANCODE_W, 65);
         button(822, SDL_SCANCODE_R);
+        // Turn briefly beside a fresh edge, then keep the boots still
+        // through the next measurement at 891. No reset in between.
+        button(841, SDL_SCANCODE_D);
         // Accumulate at an accelerated rate without the F key. The ball
         // and boots are at rest and need not emit a new contact every tick.
         if ((f >= 892 && f <= 954) || (f >= 1008 && f <= 1073))
@@ -814,6 +946,10 @@ struct Smoke
         }
         if (path.frames == 798 || path.frames == 819)
             checkSurface(path);
+        if (path.frames == 840)
+            beforePivot = path.walker.position;
+        if (path.frames == 798 || path.frames == 819 || path.frames == 847 || path.frames == 891)
+            checkCollapse(path);
         if (path.frames > 1147 && path.frames < 1340)
         {
             int clods = 0, mist = 0;

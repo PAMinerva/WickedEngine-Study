@@ -59,7 +59,7 @@ void Walker::spawn(Simulation& s, Vec start, float heading)
     yaw = heading;
     phase = .25f;
     landingAge = 1;
-    gait = speed = vertical = above = 0;
+    gait = speed = vertical = above = powderFlux = 0;
     velocity = {};
     grounded = true;
     for (int i = 0; i < 2; i++)
@@ -84,6 +84,7 @@ size_t Walker::shake(const Simulation& s)
 
 void Walker::update(Scene& scene, Simulation& s, float dt, Vec motion, bool jump)
 {
+    powderFlux = 0;
     if (!active)
         return;
     Vec old = position;
@@ -91,6 +92,7 @@ void Walker::update(Scene& scene, Simulation& s, float dt, Vec motion, bool jump
     float previousSpeed = speed;
     motion = motion * (1 - deep * .37f);
     velocity = mix(velocity, motion, 1 - expf(-dt * (12.5f - 3.4f * deep)));
+    Vec priorToe = dir(yaw) * .036f;
     if (length(motion) > .02f)
     {
         float turn = std::remainder(atan2f(motion.x, motion.z) - yaw, tau);
@@ -144,14 +146,22 @@ void Walker::update(Scene& scene, Simulation& s, float dt, Vec motion, bool jump
     float compression = sinf(pi * sat(landingAge / .285f)) * expf(-landingAge * 2.7f);
     float airborne = smooth(.018f, .54f, above);
     float stride = .58f + .35f * sprint - deep * .112f;
-    if (grounded && deep > .03f)
+    // The last centimetres of velocity smoothing aren't another step.
+    // Once the boots plant, let the broken snow finish falling on its own.
+    if (grounded && deep > .03f && (speed > .083f || landed))
     {
         // The weight-bearing leg alternates. Move the swept centre with
         // it, preserving a continuous envelope between successive strides.
         const float sway = .025f * gait;
         Vec end = position - up * .008f + right * (sway * cosf((phase + distance / (2 * stride)) * tau));
         Vec start = landed ? end + up * .34f : old - up * .008f + right * (sway * cosf(phase * tau));
-        s.plow(start, end, .258f + .022f * sprint);
+        float fresh = s.plow(start, end, Simulation::strideRadius + .016f * sprint);
+        powderFlux = fresh / std::max(dt, .00001f);
+        if (powderFlux > .08f)
+        {
+            s.powderTime = std::max(s.powderTime, 1.25f);
+            s.powderCentre = s.ground.point(end.x, end.z);
+        }
     }
     float before = phase;
     if (grounded)
@@ -212,7 +222,8 @@ void Walker::update(Scene& scene, Simulation& s, float dt, Vec motion, bool jump
         }
         else
         {
-            if (flight > 0)
+            const bool planting = gait <= .25f && deep > .03f;
+            if (flight > 0 && !planting)
             {
                 // Predict the next foothold from cadence. Both ends of
                 // the trajectory have zero horizontal velocity on contact.
@@ -222,7 +233,7 @@ void Walker::update(Scene& scene, Simulation& s, float dt, Vec motion, bool jump
                 p.y = s.sole(p).y + lift;
                 feet[i] = p;
             }
-            if (contact || landed)
+            if ((contact && !planting) || landed)
             {
                 Vec p = landed ? home : lead;
                 feet[i] = planted[i] = s.foot(p + offset, heading, !i, landed ? 1.54f : 1 + .16f * sprint) - offset;
@@ -231,7 +242,10 @@ void Walker::update(Scene& scene, Simulation& s, float dt, Vec motion, bool jump
             {
                 if (wasStriding && length(flat(home - feet[i])) > .092f)
                     s.foot(home + offset, heading, !i, .87f);
-                feet[i] = mix(feet[i], s.sole(home + offset) - offset, 1 - expf(-12 * dt));
+                // Ease into the final plant. The toe reaches the front
+                // of the print while the surrounding powder gives way.
+                float rate = 12 - 7.5f * deep * smooth(.06f, .24f, gait);
+                feet[i] = mix(feet[i], s.sole(home + offset) - offset, 1 - expf(-rate * dt));
                 planted[i] = feet[i];
             }
         }
@@ -245,8 +259,17 @@ void Walker::update(Scene& scene, Simulation& s, float dt, Vec motion, bool jump
         if (cover > powder[i])
             powder[i] = mix(powder[i], cover, 1 - expf(-dt * (1.53f + 4.77f * gait)));
         Vec hip = hips + right * (.107f * sign);
-        if (deep > .03f && (grounded || above < .4f) && (speed > .083f || !grounded || landed))
-            s.plow(last + offset, feet[i] + offset, .126f, true);
+        // A trailing boot can still shear the bank while the hips have
+        // stopped. Use the actual settling motion and ignore idle breathing.
+        Vec from = last + priorToe, to = feet[i] + offset;
+        const bool shifting = length(to - from) > .022f * dt;
+        if (deep > .03f && (grounded || above < .4f) && (shifting || speed > .083f || !grounded || landed))
+        {
+            int before = s.count;
+            s.plow(from, to, .126f, true);
+            if (s.count != before && grounded && shifting && (gait <= .25f || landed))
+                s.scuff(from, to, i);
+        }
         XMFLOAT2 slope = s.soleSlope(feet[i] + offset, heading);
         float tilt = (1.f - airborne) * (1.f - sinf(pi * flight) * gait);
         float roll = atanf(slope.x) * tilt;
@@ -685,6 +708,18 @@ void SnowPath::Update(float dt)
     snow.frame.revealRing = {sweepPosition.x, sweepPosition.z, radius, sweepTime < 0 ? -1.f : float(sweepIndex)};
     snow.frame.walker = pack(walker.position, walker.active ? 1 + walker.above : 0);
     snow.frame.mantle.w = walker.gait;
+    Vec heading = dir(walker.yaw);
+    // Follow the boot that is clearing the surface, even on a slope or
+    // partway through a stride. A planted or hidden hiker emits nothing.
+    float flux = walker.active ? walker.powderFlux : 0;
+    float leading = 0;
+    if (flux > .08f)
+    {
+        Vec a = walker.feet[0], b = walker.feet[1];
+        float lift = (b.y - sim.ground.height(b)) - (a.y - sim.ground.height(a));
+        leading = std::clamp(dot(b - a, heading) * 1.5f + lift * 2.35f, -1.f, 1.f);
+    }
+    snow.frame.wading = {heading.x, heading.z, flux, leading};
     snow.frame.bootCover = {walker.powder[0], walker.powder[1], walker.feet[0].y, walker.feet[1].y};
     if (walker.active)
     {

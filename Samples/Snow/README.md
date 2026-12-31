@@ -1,4 +1,4 @@
-# Snow 4.8 · Wicked Engine
+# Snow 4.9.1 · Wicked Engine
 
 Explore a snowy alpine clearing in real time. Walk through three types of snow, throw a ball, brush past a spruce or watch the weather fill the tracks. Press **F4** to compare Wicked Engine's native mesh deformation with the sample's granular simulation under the same lighting.
 
@@ -56,12 +56,12 @@ To launch an existing build, run `./build/snow/Snow`. Keep the source tree in pl
 | Snow type | What to look for |
 | --- | --- |
 | Fresh snow (default) | Distinct prints, snow giving way around the heel and a puff of powder as the boot lifts. |
-| Deep snow | Knee-deep steps and a continuous trench. Patches rise together along the rim. Weaker edges break off and fold into the track. |
+| Deep snow | The hiker sinks to the knees. A low bank rises on either side while the inner faces give way. A short puff of powder follows each advancing leg. |
 | Packed snow | Shallow prints with a visible tread pattern, little spray and a ball that rolls farther. |
 
 **Follow the trail into the shade.** Select **Deep snow** with **M** and press **Shift + O**. The trail curves under the spruces. Press **H** to see the edges from below and **V** to watch the powder move in slow motion. Use **W A S D** to take over. When you walk freely, **M** changes how the snow responds to new contacts and preserves existing tracks. **Tab** switches between the hiker and the clearing.
 
-**Look at the rim in diffuse light.** Press **6** for an overcast sky, or start with `./Samples/Snow/run.sh --walk --deep --feet --light 5`. Watch how the small slabs lifting at the edge move differently from the powder in the air. The [deep snow notes](DEEP_SNOW.md) cover published techniques and observations from Ghost of Yōtei and explain the design choices in this sample.
+**Look at the rim in diffuse light.** Press **6** for an overcast sky, or start with `./Samples/Snow/run.sh --walk --deep --feet --light 5`. Walk into fresh snow, release **W** mid-stride and watch the snow just in front of the boots settle. Turn the camera to the side, then tap **A** or **D** to move a planted boot against the wall. Watch the edge just beyond the toe. A few grains can break away even when the body barely moves. Hold still and the small fall stops. Retrace the steps to see how little powder remains. The [deep snow notes](DEEP_SNOW.md) cover published techniques and observations from Ghost of Yōtei and explain the design choices in this sample.
 
 **Watch the tracks fill in.** Press **N** to compare ten footprints with the groove left by a rolling ball in low sunlight. Automatic launches stop. Give the snowfall a minute to soften the edges and fill the hollows. **M** repeats the test on untouched snow. **F** speeds up the refill.
 
@@ -113,29 +113,33 @@ The interactive snowfield measures **18 × 18 m**. Granular mode refines contact
 
 The compute passes in [field.hlsl](shaders/field.hlsl) build the track in stages.
 
-1. **Compression.** In deep snow, `pressCS` uses the swept volume of the legs to shape the floor of the trench. The soles press their tread into the floor. The walls flare towards the top according to the depth and cohesion of the snow. Along the rim, `liftPatches` tracks contact with small patches fixed in world space. A cohesive patch lifts with a broad, nearly flat top. Loose powder forms a softer mound. Both profiles have the same integrated weight. The difference in load between the start and end of the sweep drives the lift. A second pass over that spot finds less snow to lift.
-2. **Lateral movement.** `mobiliseCS` estimates the sideways push of a shin, boot or ball. As a shin advances along one side of the trench, some of the pressure opening the trench also pushes grains towards that side. `driftCS` transfers thickness and momentum between neighbouring cells. Dry friction stops each patch within a few centimetres. Airborne powder and clumps follow their own trajectories.
-3. **Settling.** `settleCS` applies the net change and limits the amount of snow that can fill the space under a boot or the ball. The two transport maps use 16 MiB in total, or 4 MiB with `--compact`. This thin-layer model approximates compaction. Only a fraction of the displaced snow builds up along the edges.
-4. **Visible surface.** After settling, `crumbleCS` reuses the contact texture to reconstruct the visible surface. It samples the trench within a 5.5 cm radius and rounds off narrow ridges. Fine grains collect between prints on the floor, with larger clumps on the banks. This detail stays fixed to the ground and fades as the trench fills. The terrain, settled clumps and their shadows use this profile. The simulation continues to read the physical surface so the extra grain cannot trigger new waves. Native mode also skips this reconstruction.
+1. **Compression.** In deep snow, `pressCS` uses the swept volume of the legs to shape the floor of the trench. A second sweep follows each boot. As a boot pivots or finishes planting, its toe and heel can shear the wall even after the hips stop. A narrow ridge caught between two planted boots loses support. The cut flares towards the top. On the outside a broad, shallow slope joins the undisturbed surface. Along the rim, `liftPatches` tracks contact with small patches fixed in world space. A cohesive patch lifts with a broad, nearly flat top. Loose powder forms a softer mound. Both profiles have the same integrated weight. The difference in load between the start and end of the sweep drives the lift. A second pass over that spot finds less snow to lift.
+2. **Local collapse.** When a boot or shin cuts into deep snow, `subside` holds part of the displaced thickness briefly above its final level. The snow ahead of the toe and along both inner walls then settles under a critically damped response. Each cell stores two half-precision values in one 32-bit word, using 16 MiB for the field or 4 MiB with `--compact`. The fall rate varies between small patches fixed to the terrain. Each cell settles independently using elapsed time. A planted boot leaves only a thin layer free to fall.
+3. **Lateral movement.** `mobiliseCS` estimates the sideways push of a shin, boot or ball. As a shin advances along one side of the trench, some of the pressure opening the trench also pushes grains towards that side. `driftCS` transfers thickness and momentum between neighbouring cells. Dry friction stops each patch within a few centimetres. Airborne powder and clumps follow their own trajectories.
+4. **Settling.** `settleCS` applies the net change and limits the amount of snow that can fill the space under a boot or the ball. The two transport maps use 16 MiB in total, or 4 MiB with `--compact`. This thin-layer model approximates compaction. Only a fraction of the displaced snow builds up along the edges.
+5. **Visible surface.** After settling, `crumbleCS` reuses the contact texture to reconstruct the visible surface. It samples the trench within a 5.5 cm radius and rounds off narrow ridges. Fine grains collect between prints on the floor, with larger clumps on the banks. This detail stays fixed to the ground and fades as the trench fills. The terrain, settled clumps and their shadows use this profile. The simulation continues to read the physical surface so the extra grain cannot trigger new waves. Native mode skips this reconstruction.
+6. **Wall relief.** At close range, [`ledge`](shaders/common.hlsli) moves vertices sideways by up to 2.9 cm into the cut. A shallower recess below the lip creates small overhangs. The ground, glints and ice plates follow the fold. A clump resting on the lip spreads over the shelf as it settles.
 
 ### Lighting and material
 
 * `bounceCS` in [field.hlsl](shaders/field.hlsl) estimates how much skylight reaches a hollow and how much sunlight reflects off its walls. It samples the local horizon in twelve directions across disturbed areas, including those outside the camera view. The half-resolution map uses 8 MiB, or 2 MiB with `--compact`.
 * The [snow material](shaders/snowMaterial.hlsli) uses triplanar projection to keep the grain at a consistent scale on steep walls. It adds crystals at several scales in 3D space. Near the camera, a ray starts at the visible wall or fragment and follows the profile of the opposite rim towards the sun. The penumbra widens as the distance between the sides increases. Packed snow preserves the tread pattern on the floor. Contact shadows from the boots and ball also attenuate diffuse light.
-* `mouthSun` checks whether sunlight can reach the opening through branches and past drifts. Diffuse light in sheltered areas depends on the visible sky and the sunlit walls. Snow lifted above the surface receives the same light as the surrounding snowfield.
+* `mouthSun` checks whether sunlight can reach the opening through branches and past drifts. The rim can transmit a small amount of light. Where a tree or a drift blocks the sun, the lip and the wall share a diffuse sky response. The occlusion increases gradually with depth. Deeper inside, `hollowLight` uses the skylight from `bounceCS` once and limits the return from sunlit walls relative to the sky. This keeps the colour of the snow consistent across the lip in shadow. Direct sunlight and the shadows of boots, branches and clumps remain separate.
 * In deep tracks, `powderProfile` measures depth and slope over about 16 cm. Diffuse light follows the shape of the wall at this scale. Small folds cast less pronounced shading while individual crystals remain visible. The transition is gradual between 23 and 35 cm of local depth and fades as falling snow fills the track. The calculation uses stored displacement and compression, so switching snow types with **M** preserves the appearance of existing tracks. On the floor, some grazing light follows small changes in slope around the grains.
 
 ### Clumps, powder and branches
 
 [Granules.cpp](Granules.cpp) emits fragments in irregular clusters. Large slabs on the rim of a deep trench can break apart, dividing their original volume among the pieces. [clods.hlsl](shaders/clods.hlsl) handles contact with the deformed snow, rotation, bounce and deposition.
 
-In deep snow, `seatShoulder` finds the crest and aligns a slab with the wall. A slab can have up to two smaller ends. All three pieces share a pivot and an outward stroke of up to 3.7 cm. During the first quarter of the lift they move together. Compaction, local cohesion and support under each end determine which seams give way. A weak end can tip back into the cut by up to 2.8 cm, exposing the matching fracture faces. Both ends finish on the original 65–100 ms clock. Each piece carries the shared motion in its own record so the GPU can process the whole group in parallel, even across a wrap in the buffer.
+In deep snow, `seatShoulder` finds the crest and aligns a slab with the wall. A slab can have up to two smaller ends. They share a pivot and an outward stroke of up to 1.4 cm. During the first quarter of the lift they move together. Compaction, local cohesion and support under each end determine which seams give way. A weak end can tip back into the cut by up to 2.8 cm, exposing the matching fracture faces. Both ends finish on the original 65–100 ms clock. Each piece carries the shared motion in its own record so the GPU can process the whole group in parallel, even across a wrap in the buffer.
+
+Each new break allocates part of the original volume to one to four loose pieces. `shedChip` locates the inner face on the GPU. Gravity pulls grains down the cut. Inelastic collisions let them lodge against the wall or settle on the floor. During a small turn `scuffedFace` checks the remaining drop near the boot, so a stationary boot cannot keep shedding grains. An advancing shin presses loose grains into the trail.
 
 `foldStep` sheds powder along the short arc and shrinks the solid core by the same volume fraction. Powder collects across intact seams and at the foot of the wall. A folding piece only restarts local settling where it deposits powder. The embedded cores share the grain of the wall, cast shadows and can be dislodged again. The model approximates breakage at contact. Fractures do not travel across untouched ground.
 
 Snowfall deposits powder and wind favours sheltered hollows. While a boot or the ball occupies a hollow, new snow builds up around it. In dry, still weather, tracks persist after the brief initial settling period. In the **F1** panel, turn off **Track refill** to keep flakes visible without automatically filling the tracks.
 
-[air.hlsl](shaders/air.hlsl) transports velocity and density in a moving volume of 168 × 76 × 168 cells. Impacts, footsteps, clump trails and wind lifting powder off the ground feed the cloud. Heavier clumps falling from branches also raise a puff near the ground.
+[air.hlsl](shaders/air.hlsl) transports velocity and density in a moving volume of 168 × 76 × 168 cells. Impacts, footsteps, clump trails and wind lifting powder off the ground feed the cloud. In deep snow the leading shin pushes powder forward. A lower puff trails the opposite heel. Both follow the gait, and the supply depends on how quickly the hiker enters fresh snow. Heavier clumps falling from branches also raise a puff near the ground.
 
 [Canopy.cpp](Canopy.cpp) controls the branches of the 19 nearby procedural spruces. It uses the same segments to draw twigs, detect contact and distribute fragments. A passing shoulder or ball dislodges snow from the branch it touches. Shaking the trunk, running into it or pulling a branch by hand sends vibrations through the canopy. Flatter branches retain part of their load. Wind moves the needles and carries powder away. Only snowfall replenishes the canopy. The distant glTF trees form the background.
 
@@ -143,7 +147,7 @@ Snowfall deposits powder and wind favours sheltered hollows. While a boot or the
 
 [Landscape.cpp](Landscape.cpp) builds the terrain, nearby spruces and mountains. [Renderer.cpp](Renderer.cpp) integrates the passes into Wicked Engine's 3D render path. The [shaders](shaders/) handle diffuse light in the snow, shadows, crystals and depth of field. Outlines are disabled. The scene uses none of the `CARTOON` variants in the engine's shared shader cache.
 
-This is a real-time visual simulation. The height field cannot represent underground cavities. To avoid a GPU-to-CPU readback every frame, the physics code uses a coarser estimate of compressed snow. Deposition, settling and snowfall rates are approximate. The distant forest and outer ridges are scenery.
+This is a real-time visual simulation. The physical bed holds one height per cell. Small overhangs change the silhouette and shading. Collisions and terrain shadow traces use the underlying height field. To avoid a GPU-to-CPU readback every frame, the physics code uses a coarser estimate of compressed snow. Deposition, settling and snowfall rates are approximate. The distant forest and outer ridges are scenery.
 
 ## Reproducing scenes and running tests
 
@@ -168,7 +172,7 @@ Run these examples from the Wicked Engine root. On Windows, replace `./Samples/S
 ./Samples/Snow/run.sh --hidden --autowalk --frames 180 --first 30 --stride 30 --sequence step-
 ```
 
-With `--boughs` the hiker stops after brushing past a branch. Use `--shake` to add an automatic shake at the end of the walk. Captures with `--frames` use a fixed time step, 60 Hz by default. Add `--ui` to include captions or controls. On Linux the default log file is `build/snow/Snow.log`.
+With `--boughs` the hiker stops after brushing past a branch. Use `--shake` to add an automatic shake at the end of the walk. Captures with `--frames` use a fixed time step, 60 Hz by default. Add `--ui` to include captions or controls. On Linux the default log file is `build/snow/Snow.log`. The `Snow shader set` entry identifies the shader snapshot that the executable uses.
 
 ### Interaction tests on Linux
 
@@ -179,7 +183,8 @@ cmake --build build/snow --target SnowCheck
 `SnowCheck` runs the [SDL interaction tests](tests/Smoke.h) in granular, native and compact modes. It checks materials, input, movement, deformation, refill, deposits and powder.
 
 * **Transport.** For one second the tests sample GPU motion on both sides of the trail every other frame. They check that the push follows the moving leg, distant areas stay still and transport conserves volume.
-* **Track shape.** The tests read back the visible geometry along a section the hiker has crossed. They check for a continuous floor between the boots, a wider section at 15% of local depth than at 70%, edges that come to rest and unchanged snow in the distance.
+* **Track shape.** The tests read back the visible geometry along a section the hiker has crossed. They check for a continuous floor between the boots, a wider section at 15% of local depth than at 70%, a gradual outer slope, edges that come to rest and unchanged snow in the distance.
+* **Collapse and spray.** The tests sample the remaining drop on the left, right and ahead during a step, as the hiker stops, after a one-frame turn and at rest. They track loose grains separately from bonded pieces. They check the bounds of the settling response, the distance it reaches and the reduction in spray on a second pass.
 * **Fracture and lighting.** The tests check that complementary break faces start together and that the pieces share the original volume. GPU readbacks track the initial lift, the separation of unsupported ends and the last movement before the clumps settle. The tests also measure deposits within 5.5 cm of the rim and light in a deep print as snow fills it.
 * **Spruces.** Checks cover local contact, branch motion and cover on the GPU, trunk impacts, the **K** interaction, snow landing on the ground, resets and new snowfall restoring branch cover.
 

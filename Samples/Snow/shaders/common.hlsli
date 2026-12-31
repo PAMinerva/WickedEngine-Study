@@ -265,6 +265,33 @@ float height(float2 p)
     return untouched(p) + memoryAt(p).x;
 }
 
+// Roll one broken layer out over the exposed face and recess the
+// softer snow just beneath it. The ground, glints and ice plates use
+// the same map. XY is the horizontal offset, ZW its local height slope.
+float4 ledge(float2 p)
+{
+    float4 mark = memoryAt(p);
+    float amount = mark.a * smoothstep(.015, -.049, mark.r) * smoothstep(-.354, -.253, mark.r);
+    amount *= smoothstep(5.3, 1.52, length(p - eye().xz));
+    if (amount < .001)
+        return 0.;
+    const float2 tap = float2(.086, 0.);
+    float4 h = float4(memoryAt(p - tap).x, memoryAt(p + tap).x,
+                      memoryAt(p - tap.yx).x, memoryAt(p + tap.yx).x);
+    float2 down = h.xz - h.yw;
+    float slope = length(down);
+    float depth = -min(min(h.x, h.y), min(h.z, h.w));
+    amount *= smoothstep(.173, .318, depth) * smoothstep(.14, .267, slope);
+    float block = noise(turn(p) * 5.34 + 132.) + .42 * noise(p * 10.74 + 7.6);
+    float patch = smoothstep(-.56, .42, block + .26 - .51 * bankSlip(p));
+    float seam = .103 + .061 * noise(p * 3.37 + 8.86) + .018 * block;
+    float2 width = float2(.047, .058);
+    float2 y = (mark.r + seam + float2(0., .078)) / width;
+    float2 wave = float2(.029, -.009) * exp(-y * y);
+    float2 axis = down * (amount * patch / max(.0001, slope));
+    return float4(axis * (wave.x + wave.y), axis * dot(wave, -2. * y / width));
+}
+
 // Additional relief below the displacement texel. Keep it in world space so
 // the same crust supports the ground mesh and the plates resting on top.
 float crustHeight(float2 p)

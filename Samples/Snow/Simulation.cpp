@@ -229,6 +229,7 @@ void Simulation::clear(bool repeatable)
     {
         rnd.state = particleSeed;
         crust.state = crustSeed;
+        grit.state = gritSeed;
     }
     count = 0;
     landingCount = 0;
@@ -244,6 +245,7 @@ void Simulation::clear(bool repeatable)
     std::fill(packed.begin(), packed.end(), 0);
     std::fill(compressed.begin(), compressed.end(), 0);
     nextShove = 0;
+    nextScuff[0] = nextScuff[1] = firstScuff;
     canopy.reset();
     for (auto& t : ground.trees)
     {
@@ -492,50 +494,58 @@ void Simulation::release(Vec p, float yaw, bool left, float speed)
     }
 }
 
-void Simulation::plow(Vec a, Vec b, float r, bool shin)
+// Return the length of the fresh part of the sweep for the shin plume.
+float Simulation::plow(Vec a, Vec b, float r, bool shin)
 {
     if (count == STAMP_CAPACITY || nativeOnly || deep() < .03f)
-        return;
+        return 0;
     float travel = length(flat(b - a));
     float plunge = std::max(0.f, a.y - b.y);
     float depth = ground.height(b) - b.y;
     if (depth < .06f || travel + plunge < .00004f || travel > .87f)
-        return;
+        return 0;
     float swept = travel / (2 * r);
     float supply = shin ? 1.f : sweepSupply(a, b, r, depth);
     float share = (depth * swept * .129f + plunge * .16f) * (shin ? .27f : supply);
     strokes.shapes[count++] = {pack(a, -3.f - r), pack(b, share)};
     if (shin || supply < .16f || layers[POWDER] < .01f || travel < .00004f)
-        return;
+        return 0;
     Vec axis = flat(b - a) / travel;
     while (nextShove <= travel)
     {
         Vec at = mix(a, b, nextShove / travel);
-        // A fracture detaches a small slab at a time. Leave intact
-        // stretches between them even on a long continuous stride.
-        nextShove += crust.range(.053f, .180f);
+        // Breaks are spaced by travel, not by frame. A little of each
+        // pocket stays on the lip. The rest falls down its inner face.
+        nextShove += crust.range(.041f, .131f);
         Vec outward = cross({0, 1, 0}, axis) * (crust() < .5f ? -1.f : 1.f);
-        // Break at the leading lip while the leg is still pressing it.
-        // Most pieces stay in that bank or drop back into the cut.
         Vec crest = at + outward * (r + .038f) + axis * .062f;
-        crest.y = ground.height(crest) + .037f;
-        float size = crust.range(.039f, .092f) * smooth(.055f, .23f, depth) * sqrtf(supply);
-        bool lip = crust() < .87f;
-        crumble(crest, outward * -1.f, size, lip ? CLOD_SHOULDER : CLOD_BANK);
-        for (int n = int(crust.range(.24f, 2.52f)); n > 0; --n)
+        crest.y = ground.height(crest) + .009f;
+        const float size = crust.range(.041f, .071f) * smooth(.055f, .23f, depth) * sqrtf(supply);
+        const float retained = crust.range(.41f, .74f);
+        crumble(crest, outward * -1.f, size * std::cbrt(retained), CLOD_SHOULDER);
+
+        // Allocate by volume. Some breaks start at the front corner of
+        // the advancing boot, others remain near the supporting foot.
+        int pieces = int(crust.range(1.71f, 4.43f));
+        float shareLeft = 1 - retained;
+        for (int n = pieces; n > 0; --n)
         {
-            Vec p = crest + axis * crust.range(-.064f, .033f) + outward * crust.range(-.024f, .04f);
-            Vec v = axis * crust.range(.09f, .47f) + outward * crust.range(.03f, .32f);
-            v.y = crust.range(.24f, .82f);
-            float radius = size * crust.range(.32f, .78f);
-            if (n == 1 && lip)
-                crumble(p, outward * -1.f, radius, CLOD_SHOULDER);
-            else
-                crumble(p, v, radius, crust() < .55f && radius < .029f ? CLOD_EJECTED : CLOD_BANK);
+            const bool outer = n == pieces && n > 1;
+            float fraction = n == 1 ? shareLeft
+                                    : shareLeft / n * (outer ? crust.range(.86f, 1.63f) : crust.range(.52f, 1.44f));
+            shareLeft -= fraction;
+            float angle = n == 1 && crust() < .58f ? crust.range(.69f, 1.47f) : crust.range(-.31f, .22f);
+            Vec normal = outward * cosf(angle) + axis * sinf(angle);
+            Vec p = at + normal * (r + .038f) + axis * crust.range(.008f, .069f);
+            // The outside piece has a little more support under it.
+            Vec inward = normal * -1.f;
+            inward.y = outer ? -1.f : 0.f;
+            crumble(p, inward, size * std::cbrt(fraction), CLOD_RAVEL);
         }
         burst(crest, axis * .23f + outward * .14f + Vec(0, .48f, 0), .45f * supply, int(51 * supply), .063f);
     }
     nextShove -= travel;
+    return travel * supply * smooth(.10f, .34f, depth);
 }
 
 void Simulation::brush(Vec a, Vec b)
