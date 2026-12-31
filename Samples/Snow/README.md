@@ -4,7 +4,15 @@ Explore a snowy alpine clearing in real time. Walk through three types of snow, 
 
 Snow uses C++ and HLSL. At startup, Wicked Engine builds the scene from glTF models, local textures and procedural geometry. The sample needs no `.wiscene` file. The tour runs live in the same scene.
 
-## Quick start
+## Download for Windows x64
+
+1. Sign in to GitHub and open the [builds on `ai-slop`](https://github.com/PAMinerva/WickedEngine-Study/actions?query=branch%3Aai-slop+event%3Apush).
+2. Select the latest successful **Snow for Windows** run. Under **Artifacts**, click **Snow-Windows-x64** to download the ZIP.
+3. Extract the entire ZIP into a writable folder and run `Snow.exe`. Keep `dxcompiler.dll` and `runtime` beside it. The first launch compiles shaders and can take a while.
+
+Press **T** for the tour, **O** for a guided walk or **F1** for controls.
+
+## Build from source
 
 Snow has a standalone CMake project under `Samples/Snow`. To get the sample and the matching version of Wicked Engine together, run
 
@@ -14,8 +22,6 @@ cd WickedEngine-Study
 ```
 
 Run the commands below from the repository root. On first launch, Wicked compiles shaders and creates the graphics pipelines. The demo keeps the window responsive and waits for those jobs to finish before starting a walk or recording the first frame. The repository includes DXC and all [assets](assets/README.md), so the demo runs offline.
-
-Press **F1** for controls, **T** for the tour or **O** for a guided walk.
 
 ### Windows x64
 
@@ -37,7 +43,7 @@ For a quick rendering check, run
 
 Look for `Snow.png` in the directory where you ran the command and `Snow.log` beside the executable. Keep `Snow.exe`, `dxcompiler.dll` and the entire `runtime` folder together in a writable directory. CMake copies the assets and shader sources there for the default build.
 
-**Verification.** The x64 Release build was cross-compiled and linked on Linux with clang-cl and LLD 23.1.7, the Visual C++ 14.44 libraries and Windows SDK 10.0.26100. DXC compiled all 51 sample shader entry points to DXIL with Wicked Engine's root signature. A native Visual Studio build and a Windows GPU run still need verification.
+**Verification.** On each push to `ai-slop`, the [Windows workflow](../../.github/workflows/snow-windows.yml) builds the x64 Release target with Visual Studio 2022 and runs `Snow.exe --help` from the package before uploading it. This checks that the executable starts. Rendering still needs a Windows GPU test. The Linux cross-build also passed, and DXC compiled all 51 sample shader entry points to DXIL with Wicked Engine's root signature.
 
 ### Linux
 

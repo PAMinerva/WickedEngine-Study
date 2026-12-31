@@ -1,0 +1,60 @@
+name: Snow for Windows
+
+on:
+  push:
+    branches: [ai-slop]
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    name: Windows x64 Release
+    if: ${{ !github.event.deleted }}
+    runs-on: windows-2022
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Configure Visual Studio 2022
+        run: >-
+          cmake -S Samples/Snow -B build/snow-win
+          -G "Visual Studio 17 2022" -A x64 -T host=x64
+          -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
+
+      - name: Build Snow
+        run: cmake --build build/snow-win --config Release --target Snow --parallel 2
+
+      - name: Collect runtime files and notices
+        shell: bash
+        run: |
+          release=build/snow-win/Release
+          mkdir package
+          cp "$release/Snow.exe" "$release/dxcompiler.dll" package/
+          cp -R "$release/runtime" package/
+          cp LICENSE.txt package/LICENSE-WickedEngine.txt
+          cp third_party_software.txt Samples/Snow/{LICENSE-wobble-fx.txt,README.md,DEEP_SNOW.md} package/
+          test -s package/runtime/assets/Explorer.glb
+          test -s package/runtime/WickedEngine/shaders/globals.hlsli
+          test -s package/runtime/Snow/*/SnowCommon.h
+
+      - name: Check startup without a GPU
+        working-directory: package
+        run: .\Snow.exe --help
+
+      # Upload the directory so GitHub creates a single ZIP with Snow.exe at its root.
+      - name: Upload Snow for Windows
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Snow-Windows-x64
+          path: package/
+          if-no-files-found: error
+
+      - name: Add download link to the run summary
+        shell: bash
+        run: |
+          echo '[Download Snow for Windows x64 (ZIP)](${{ steps.upload.outputs.artifact-url }})' >> "$GITHUB_STEP_SUMMARY"
+          echo 'Extract the entire ZIP into a writable folder and run `Snow.exe`. Press **T** for the tour.' >> "$GITHUB_STEP_SUMMARY"
