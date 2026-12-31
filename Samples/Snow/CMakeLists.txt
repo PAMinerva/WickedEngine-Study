@@ -1,19 +1,21 @@
 cmake_minimum_required(VERSION 3.19)
 project(Snow LANGUAGES C CXX)
 
-# Configure this directory as a standalone project. The upstream checkout
-# supplies its usual WickedEngine target, with no sample registration there.
+# The shared Samples build already supplies the engine and its compiler flags.
+# Keep Snow standalone when copied into an unmodified Wicked Engine checkout.
 get_filename_component(WICKED_ROOT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
-set(WICKED_EDITOR OFF)
-set(WICKED_TESTS OFF)
-set(WICKED_IMGUI_EXAMPLE OFF)
-set(WICKED_LINUX_TEMPLATE OFF)
-set(WICKED_WINDOWS_TEMPLATE OFF)
-add_subdirectory("${WICKED_ROOT_DIR}" engine EXCLUDE_FROM_ALL)
-
-# Match the engine's directory-level compiler settings (including RTTI).
-get_directory_property(engine_flags DIRECTORY "${WICKED_ROOT_DIR}" COMPILE_OPTIONS)
-get_directory_property(engine_defines DIRECTORY "${WICKED_ROOT_DIR}" COMPILE_DEFINITIONS)
+if (NOT TARGET WickedEngine)
+    set(WICKED_EDITOR OFF)
+    set(WICKED_TESTS OFF)
+    set(WICKED_IMGUI_EXAMPLE OFF)
+    set(WICKED_LINUX_TEMPLATE OFF)
+    set(WICKED_WINDOWS_TEMPLATE OFF)
+    add_subdirectory("${WICKED_ROOT_DIR}" engine EXCLUDE_FROM_ALL)
+    get_directory_property(engine_flags DIRECTORY "${WICKED_ROOT_DIR}" COMPILE_OPTIONS)
+    get_directory_property(engine_defines DIRECTORY "${WICKED_ROOT_DIR}" COMPILE_DEFINITIONS)
+    add_compile_options(${engine_flags})
+    add_compile_definitions(${engine_defines})
+endif()
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -42,7 +44,6 @@ add_executable(Snow
     Simulation.cpp Granules.cpp Canopy.cpp Landscape.cpp Renderer.cpp
     Snow.h Simulation.h Landscape.h Renderer.h tests/Smoke.h ${SNOW_SHADERS})
 target_link_libraries(Snow PRIVATE WickedEngine)
-target_compile_options(Snow PRIVATE ${engine_flags})
 target_precompile_headers(Snow PRIVATE <WickedEngine.h>)
 if (MSVC)
     target_compile_options(Snow PRIVATE /bigobj)
@@ -93,7 +94,7 @@ if (WIN32 AND NOT SNOW_LIVE_SHADERS)
     set(SNOW_ENGINE_DIR "runtime/WickedEngine")
     set(SNOW_SHADER_DIR "runtime/Snow/${SNOW_SHADER_KEY}")
 endif()
-target_compile_definitions(Snow PRIVATE ${engine_defines}
+target_compile_definitions(Snow PRIVATE
     SNOW_ASSETS="${SNOW_ASSET_DIR}/" SNOW_ENGINE_SOURCES="${SNOW_ENGINE_DIR}/")
 set_property(SOURCE Renderer.cpp APPEND PROPERTY COMPILE_DEFINITIONS
     SNOW_SHADERS="${SNOW_SHADER_DIR}/" SNOW_SHADER_KEY="${SNOW_SHADER_KEY}")

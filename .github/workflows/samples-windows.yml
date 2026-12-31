@@ -1,0 +1,65 @@
+name: Samples for Windows
+
+on:
+  push:
+    branches: [ai-slop]
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    name: Windows x64 Release
+    if: ${{ !github.event.deleted }}
+    runs-on: windows-2022
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Configure Visual Studio 2022
+        run: >-
+          cmake -S Samples -B build/samples-win
+          -G "Visual Studio 17 2022" -A x64 -T host=x64
+          -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
+
+      - name: Build all samples with one copy of Wicked Engine
+        run: cmake --build build/samples-win --config Release --target AllSamples --parallel 2
+
+      - name: Collect executables, runtime files and notices
+        run: cmake --install build/samples-win --config Release --component Samples --prefix "$env:GITHUB_WORKSPACE/package"
+
+      - name: Verify the packaged samples
+        shell: bash
+        run: |
+          for folder in package/*/; do
+            name=$(basename "$folder")
+            test -s "${folder}${name}.exe"
+            test -s "${folder}dxcompiler.dll"
+            printf -- '- `%s/%s.exe`\n' "$name" "$name" >> "$GITHUB_STEP_SUMMARY"
+          done
+
+      - name: Check Snow startup without a GPU
+        if: hashFiles('Samples/Snow/CMakeLists.txt') != ''
+        working-directory: package/Snow
+        shell: bash
+        run: |
+          test -s runtime/assets/Explorer.glb
+          test -s runtime/WickedEngine/shaders/globals.hlsli
+          test -s runtime/Snow/*/SnowCommon.h
+          ./Snow.exe --help
+
+      - name: Upload one ZIP for all samples
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Samples-Windows-x64
+          path: package/
+          if-no-files-found: error
+
+      - name: Add download link to the run summary
+        shell: bash
+        run: |
+          echo '[Download all samples for Windows x64 (ZIP)](${{ steps.upload.outputs.artifact-url }})' >> "$GITHUB_STEP_SUMMARY"
+          echo 'Extract the entire ZIP into a writable folder. Each sample has its own directory.' >> "$GITHUB_STEP_SUMMARY"

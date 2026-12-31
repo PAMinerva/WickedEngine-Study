@@ -7,8 +7,8 @@ Snow uses C++ and HLSL. At startup, Wicked Engine builds the scene from glTF mod
 ## Download for Windows x64
 
 1. Sign in to GitHub and open the [builds on `ai-slop`](https://github.com/PAMinerva/WickedEngine-Study/actions?query=branch%3Aai-slop+event%3Apush).
-2. Select the latest successful **Snow for Windows** run. Under **Artifacts**, click **Snow-Windows-x64** to download the ZIP.
-3. Extract the entire ZIP into a writable folder and run `Snow.exe`. Keep `dxcompiler.dll` and `runtime` beside it. The first launch compiles shaders and can take a while.
+2. Select the latest successful **Samples for Windows** run. Under **Artifacts**, click **Samples-Windows-x64** to download the ZIP.
+3. Extract the entire ZIP into a writable folder and run `Snow/Snow.exe`. Keep `dxcompiler.dll` and `runtime` beside it. The first launch compiles shaders and can take a while.
 
 Press **T** for the tour, **O** for a guided walk or **F1** for controls.
 
@@ -43,7 +43,7 @@ For a quick rendering check, run
 
 Look for `Snow.png` in the directory where you ran the command and `Snow.log` beside the executable. Keep `Snow.exe`, `dxcompiler.dll` and the entire `runtime` folder together in a writable directory. CMake copies the assets and shader sources there for the default build.
 
-**Verification.** On each push to `ai-slop`, the [Windows workflow](../../.github/workflows/snow-windows.yml) builds the x64 Release target with Visual Studio 2022 and runs `Snow.exe --help` from the package before uploading it. This checks that the executable starts. Rendering still needs a Windows GPU test. The Linux cross-build also passed, and DXC compiled all 51 sample shader entry points to DXIL with Wicked Engine's root signature.
+**Verification.** On each push to `ai-slop`, the [Windows workflow](../../.github/workflows/samples-windows.yml) builds [all the samples added on this branch](../README.md) with Visual Studio 2022. It runs `Snow.exe --help` from the package before uploading it. This checks that the executable starts. Rendering still needs a Windows GPU test. The Linux cross-build also passed, and DXC compiled all 51 sample shader entry points to DXIL with Wicked Engine's root signature.
 
 ### Linux
 
